@@ -5,12 +5,12 @@
 //! checksum grammar ([`crate::distribution`]) so the three artifacts
 //! cannot drift apart:
 //!
-//! * the keyless cosign signature ([`sign_command`] /
-//!   [`verify_command`] / [`bundle_name`]) — every pinned release asset
+//! * the keyless cosign signature (`sign_command` /
+//!   `verify_command` / `bundle_name`) — every pinned release asset
 //!   and the SBOM ride the same builder, the bundle is written beside
 //!   its blob under the `.sigstore.json` naming, and the consumer
 //!   verifies against the repo's own workflow identity;
-//! * the CycloneDX SBOM ([`sbom_command`] / [`SBOM_FILE`]) — generated
+//! * the CycloneDX SBOM (`sbom_command` / `SBOM_FILE`) — generated
 //!   over the shipped binary's crate (`halyard-cli`), one artifact per
 //!   release, uploaded under the pinned asset name.
 //!
