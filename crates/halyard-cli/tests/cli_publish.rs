@@ -298,19 +298,12 @@ fn publish_dry_gated_rows_follow_a_broken_tool() -> Result<(), BoxError> {
     let fx = build_workspace("broken", publish_enabled_config())?;
     let shim = write_cargo_shim("shim-broken")?;
     // Overwrite the shim with a failing one.
-    let script = write_shim_file(
+    write_shim_file(
         &shim,
         "cargo",
         "#!/bin/sh\nexit 101\n",
         "fn main() { std::process::exit(101); }\n",
     )?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let mut perms = std::fs::metadata(&script)?.permissions();
-        perms.set_mode(0o755);
-        std::fs::set_permissions(&script, perms)?;
-    }
     let (out, text) = halyard_env(
         fx.root(),
         &["publish", "--dry", "--format", "json"],
@@ -348,7 +341,7 @@ fn publish_failure_message_scrubs_the_resolved_token() -> Result<(), BoxError> {
     let log = fixture_dir("shim-log-scrub")?.join("argv.log");
     // A failing tool that echoes the token it was handed (the
     // misconfigured-tool leak the scrubbing exists for).
-    let script = write_shim_file(
+    write_shim_file(
         &shim,
         "cargo",
         &format!("#!/bin/sh\necho \"upload rejected: token {TOKEN} invalid\" >&2\nexit 101\n"),
@@ -357,13 +350,6 @@ fn publish_failure_message_scrubs_the_resolved_token() -> Result<(), BoxError> {
              std::process::exit(101); }}\n"
         ),
     )?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let mut perms = std::fs::metadata(&script)?.permissions();
-        perms.set_mode(0o755);
-        std::fs::set_permissions(&script, perms)?;
-    }
     let (out, text) = halyard_env_with(
         fx.root(),
         &["publish", "--dry", "--format", "json"],
