@@ -431,6 +431,10 @@ fn manifest_asset_order(text: &str) -> Result<Vec<String>, String> {
 /// over GitHub-hosted attestations) — the component documents its
 /// absence, it never pretends it.
 fn check_gitlab_component(text: &str) -> Result<(), String> {
+    // CRLF-insensitive: a Windows checkout may hold the component
+    // with CRLF endings, which would hide the `\n---\n` separator.
+    let normalized = text.replace("\r\n", "\n");
+    let text = normalized.as_str();
     // The component grammar: `spec:` above the `---`, the job config
     // below (VERIFIED: docs.gitlab.com/ci/components — `spec.inputs`
     // with `default`/`description`, `$[[ inputs.NAME ]]` interpolation

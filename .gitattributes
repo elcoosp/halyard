@@ -1,0 +1,5 @@
+# Checked-in documents whose bytes are compared/normalized verbatim
+# (schema drift gate, distribution-template gates): pin LF checkout
+# so a Windows clone with core.autocrlf cannot drift them to CRLF.
+schemas/*.json text eol=lf
+templates/** text eol=lf

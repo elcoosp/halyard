@@ -33,7 +33,10 @@ pub fn schema_check(write: bool) -> Result<(), String> {
         let path = root.join(rel);
         let want = pretty(value)?;
         match std::fs::read_to_string(&path) {
-            Ok(have) if have == want => println!("ok    {rel}"),
+            // CRLF-insensitive: a Windows checkout may hold the same
+            // document with CRLF endings (core.autocrlf); the drift
+            // being audited is content, not line endings.
+            Ok(have) if have.replace("\r\n", "\n") == want => println!("ok    {rel}"),
             Ok(_) => {
                 if write {
                     std::fs::write(&path, &want)
@@ -87,7 +90,8 @@ pub fn schema_check_plan(write: bool) -> Result<(), String> {
     let path = root.join(rel);
     let want = pretty(&plan_schema()?)?;
     match std::fs::read_to_string(&path) {
-        Ok(have) if have == want => {
+        // CRLF-insensitive, as in `schema_check`.
+        Ok(have) if have.replace("\r\n", "\n") == want => {
             println!("ok    {rel}");
             Ok(())
         }
