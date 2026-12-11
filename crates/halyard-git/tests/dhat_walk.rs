@@ -23,7 +23,19 @@ use halyard_test_support::fixture::{CommitSpec, GitFixture};
 /// drive toward ≤ 1). Pinned so regressions fail; the measured values are
 /// recorded in the PR body. The commit-graph path is the §14.1 shape; the
 /// no-graph (degraded) path pays one ODB read per commit.
+///
+/// Windows carries its own ceilings: std/gix convert paths to wide
+/// strings per ODB access, which measures 16/commit no-graph on
+/// windows-latest (2026-12-11) against 12 on macOS — platform code,
+/// not walk code, so the budget is pinned per platform with headroom
+/// over the measured value rather than loosened everywhere.
+#[cfg(windows)]
+const MAX_ALLOCATIONS_PER_COMMIT_NO_GRAPH: u64 = 20;
+#[cfg(not(windows))]
 const MAX_ALLOCATIONS_PER_COMMIT_NO_GRAPH: u64 = 14;
+#[cfg(windows)]
+const MAX_ALLOCATIONS_PER_COMMIT_GRAPH: u64 = 12;
+#[cfg(not(windows))]
 const MAX_ALLOCATIONS_PER_COMMIT_GRAPH: u64 = 8;
 
 const COMMITS: usize = 100;
