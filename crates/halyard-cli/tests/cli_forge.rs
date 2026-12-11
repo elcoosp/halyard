@@ -215,6 +215,14 @@ fn halyard_with_env(
         .arg(root)
         .args(args)
         .env("NO_COLOR", "1")
+        // Outside-a-workflow-step posture (the cli_action helper's
+        // rule): on a GitHub-hosted runner GITHUB_OUTPUT /
+        // GITHUB_STEP_SUMMARY are set in the inherited environment
+        // and would flip the `action` command to the real env-file
+        // writer, whose human confirmation line is not the JSON
+        // document these tests parse.
+        .env_remove("GITHUB_OUTPUT")
+        .env_remove("GITHUB_STEP_SUMMARY")
         .envs(envs.iter().copied())
         .output()?;
     let text = format!(
