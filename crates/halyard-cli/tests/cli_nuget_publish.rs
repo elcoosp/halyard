@@ -26,15 +26,28 @@ fn fixture_dir(label: &str) -> Result<std::path::PathBuf, BoxError> {
     Ok(dir)
 }
 
-/// A `dotnet` stand-in that records its argv and exits 0 (the packaged
-/// tool never runs; the argv is the assertion).
-fn write_dotnet_shim(label: &str) -> Result<std::path::PathBuf, BoxError> {
-    let dir = fixture_dir(label)?;
-    let script = dir.join("dotnet");
-    std::fs::write(
-        &script,
-        "#!/bin/sh\nprintf '%s\\n' \"$@\" >> \"$HALYARD_SHIM_LOG\"\nexit 0\n",
-    )?;
+/// The shim executable's path for `tool` on this platform: a batch
+/// file on Windows (a bare `Command::new(tool)` resolves it through
+/// PATHEXT), a shell script elsewhere.
+fn shim_path(dir: &std::path::Path, tool: &str) -> std::path::PathBuf {
+    if cfg!(windows) {
+        dir.join(format!("{tool}.cmd"))
+    } else {
+        dir.join(tool)
+    }
+}
+
+/// Writes the recording shim for `tool`: appends its argv to
+/// `$HALYARD_SHIM_LOG` and exits 0 (the packaged tool never runs;
+/// the argv is the assertion).
+fn write_shim(dir: &std::path::Path, tool: &str) -> Result<(), BoxError> {
+    let script = shim_path(dir, tool);
+    let body = if cfg!(windows) {
+        "@echo off\r\necho %*>>\"%HALYARD_SHIM_LOG%\"\r\nexit /b 0\r\n"
+    } else {
+        "#!/bin/sh\nprintf '%s\\n' \"$@\" >> \"$HALYARD_SHIM_LOG\"\nexit 0\n"
+    };
+    std::fs::write(&script, body)?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -42,6 +55,14 @@ fn write_dotnet_shim(label: &str) -> Result<std::path::PathBuf, BoxError> {
         perms.set_mode(0o755);
         std::fs::set_permissions(&script, perms)?;
     }
+    Ok(())
+}
+
+/// A `dotnet` stand-in that records its argv and exits 0 (the packaged
+/// tool never runs; the argv is the assertion).
+fn write_dotnet_shim(label: &str) -> Result<std::path::PathBuf, BoxError> {
+    let dir = fixture_dir(label)?;
+    write_shim(&dir, "dotnet")?;
     Ok(dir)
 }
 
@@ -103,9 +124,11 @@ fn halyard_env(
     command.arg("-C").arg(root).args(args).env("NO_COLOR", "1");
     let original = std::env::var("PATH").unwrap_or_default();
     let path = if original.is_empty() {
-        shim_dir.display().to_string()
+        shim_dir.to_path_buf()
     } else {
-        format!("{}:{original}", shim_dir.display())
+        let mut paths = vec![shim_dir.to_path_buf()];
+        paths.extend(std::env::split_paths(&original));
+        std::path::PathBuf::from(std::env::join_paths(paths)?)
     };
     command.env("PATH", path);
     command.env("HALYARD_SHIM_LOG", shim_log);

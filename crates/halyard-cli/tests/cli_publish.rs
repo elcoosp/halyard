@@ -100,9 +100,11 @@ fn halyard_env_with(
     if let (Some(shim_dir), Some(log)) = (path_prepend, shim_log) {
         let original = std::env::var("PATH").unwrap_or_default();
         let path = if original.is_empty() {
-            shim_dir.display().to_string()
+            shim_dir.to_path_buf()
         } else {
-            format!("{}:{original}", shim_dir.display())
+            let mut paths = vec![shim_dir.to_path_buf()];
+            paths.extend(std::env::split_paths(&original));
+            std::path::PathBuf::from(std::env::join_paths(paths)?)
         };
         command.env("PATH", path);
         command.env("HALYARD_SHIM_LOG", log);
@@ -123,15 +125,28 @@ fn publish_enabled_config() -> &'static str {
     "[publish]\nenabled = true\n"
 }
 
-/// A `cargo` stand-in that records its argv and exits 0 (the packaged
-/// tool never runs; the argv is the assertion).
-fn write_cargo_shim(label: &str) -> Result<std::path::PathBuf, BoxError> {
-    let dir = fixture_dir(label)?;
-    let script = dir.join("cargo");
-    std::fs::write(
-        &script,
-        "#!/bin/sh\nprintf '%s\\n' \"$@\" >> \"$HALYARD_SHIM_LOG\"\nexit 0\n",
-    )?;
+/// The shim executable's path for `tool` on this platform: a batch
+/// file on Windows (a bare `Command::new(tool)` resolves it through
+/// PATHEXT), a shell script elsewhere.
+fn shim_path(dir: &std::path::Path, tool: &str) -> std::path::PathBuf {
+    if cfg!(windows) {
+        dir.join(format!("{tool}.cmd"))
+    } else {
+        dir.join(tool)
+    }
+}
+
+/// Writes the recording shim for `tool`: appends its argv to
+/// `$HALYARD_SHIM_LOG` and exits 0 (the packaged tool never runs;
+/// the argv is the assertion).
+fn write_shim(dir: &std::path::Path, tool: &str) -> Result<(), BoxError> {
+    let script = shim_path(dir, tool);
+    let body = if cfg!(windows) {
+        "@echo off\r\necho %*>>\"%HALYARD_SHIM_LOG%\"\r\nexit /b 0\r\n"
+    } else {
+        "#!/bin/sh\nprintf '%s\\n' \"$@\" >> \"$HALYARD_SHIM_LOG\"\nexit 0\n"
+    };
+    std::fs::write(&script, body)?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -139,6 +154,14 @@ fn write_cargo_shim(label: &str) -> Result<std::path::PathBuf, BoxError> {
         perms.set_mode(0o755);
         std::fs::set_permissions(&script, perms)?;
     }
+    Ok(())
+}
+
+/// A `cargo` stand-in that records its argv and exits 0 (the packaged
+/// tool never runs; the argv is the assertion).
+fn write_cargo_shim(label: &str) -> Result<std::path::PathBuf, BoxError> {
+    let dir = fixture_dir(label)?;
+    write_shim(&dir, "cargo")?;
     Ok(dir)
 }
 
@@ -237,8 +260,15 @@ fn publish_dry_gated_rows_follow_a_broken_tool() -> Result<(), BoxError> {
     let fx = build_workspace("broken", publish_enabled_config())?;
     let shim = write_cargo_shim("shim-broken")?;
     // Overwrite the shim with a failing one.
-    let script = shim.join("cargo");
-    std::fs::write(&script, "#!/bin/sh\nexit 101\n")?;
+    let script = shim_path(&shim, "cargo");
+    std::fs::write(
+        &script,
+        if cfg!(windows) {
+            "@echo off\r\nexit /b 101\r\n"
+        } else {
+            "#!/bin/sh\nexit 101\n"
+        },
+    )?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -283,10 +313,16 @@ fn publish_failure_message_scrubs_the_resolved_token() -> Result<(), BoxError> {
     let log = fixture_dir("shim-log-scrub")?.join("argv.log");
     // A failing tool that echoes the token it was handed (the
     // misconfigured-tool leak the scrubbing exists for).
-    let script = shim.join("cargo");
+    let script = shim_path(&shim, "cargo");
     std::fs::write(
         &script,
-        format!("#!/bin/sh\necho \"upload rejected: token {TOKEN} invalid\" >&2\nexit 101\n"),
+        if cfg!(windows) {
+            format!(
+                "@echo off\r\necho upload rejected: token {TOKEN} invalid >&2\r\nexit /b 101\r\n"
+            )
+        } else {
+            format!("#!/bin/sh\necho \"upload rejected: token {TOKEN} invalid\" >&2\nexit 101\n")
+        },
     )?;
     #[cfg(unix)]
     {
@@ -788,18 +824,7 @@ fn build_npm_workspace(label: &str, publish_config: Option<&str>) -> Result<GitF
 /// tool never runs; the argv is the assertion).
 fn write_pnpm_shim(label: &str) -> Result<std::path::PathBuf, BoxError> {
     let dir = fixture_dir(label)?;
-    let script = dir.join("pnpm");
-    std::fs::write(
-        &script,
-        "#!/bin/sh\nprintf '%s\\n' \"$@\" >> \"$HALYARD_SHIM_LOG\"\nexit 0\n",
-    )?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let mut perms = std::fs::metadata(&script)?.permissions();
-        perms.set_mode(0o755);
-        std::fs::set_permissions(&script, perms)?;
-    }
+    write_shim(&dir, "pnpm")?;
     Ok(dir)
 }
 
@@ -1229,18 +1254,7 @@ fn build_pypi_workspace(label: &str) -> Result<GitFixture, BoxError> {
 /// never runs; the argv is the assertion).
 fn write_uv_shim(label: &str) -> Result<std::path::PathBuf, BoxError> {
     let dir = fixture_dir(label)?;
-    let script = dir.join("uv");
-    std::fs::write(
-        &script,
-        "#!/bin/sh\nprintf '%s\\n' \"$@\" >> \"$HALYARD_SHIM_LOG\"\nexit 0\n",
-    )?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let mut perms = std::fs::metadata(&script)?.permissions();
-        perms.set_mode(0o755);
-        std::fs::set_permissions(&script, perms)?;
-    }
+    write_shim(&dir, "uv")?;
     Ok(dir)
 }
 
@@ -1574,18 +1588,7 @@ fn publish_dry_forecasts_for_a_nuget_workspace() -> Result<(), BoxError> {
 /// tool never runs; the argv is the assertion).
 fn write_dotnet_shim(label: &str) -> Result<std::path::PathBuf, BoxError> {
     let dir = fixture_dir(label)?;
-    let script = dir.join("dotnet");
-    std::fs::write(
-        &script,
-        "#!/bin/sh\nprintf '%s\\n' \"$@\" >> \"$HALYARD_SHIM_LOG\"\nexit 0\n",
-    )?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let mut perms = std::fs::metadata(&script)?.permissions();
-        perms.set_mode(0o755);
-        std::fs::set_permissions(&script, perms)?;
-    }
+    write_shim(&dir, "dotnet")?;
     Ok(dir)
 }
 
