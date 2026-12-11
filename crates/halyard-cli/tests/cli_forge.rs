@@ -237,6 +237,16 @@ fn fixture_dir(label: &str) -> Result<std::path::PathBuf, BoxError> {
 fn build_workspace(label: &str) -> Result<GitFixture, BoxError> {
     let dir = fixture_dir(label)?;
     let mut fx = GitFixture::init_in(&dir)?;
+    // Hermetic committer identity: the shell resolves its tagger
+    // identity from the repository's resolved git config
+    // (`user.name`/`user.email`, §11.1 step 2) and fails closed
+    // without one. The fixture's own git calls carry env identity,
+    // but the binary subprocess does not inherit it — on a machine
+    // with a global git identity these tests passed by accident and
+    // on a bare CI runner they failed E-GIT-CONTENT. Configure the
+    // repo locally, as a real user would.
+    fx.run_git(&["config", "user.name", "Halyard Fixture"])?;
+    fx.run_git(&["config", "user.email", "fixture@halyard.local"])?;
     fx.commit_with(&CommitSpec::files(
         vec![
             (
