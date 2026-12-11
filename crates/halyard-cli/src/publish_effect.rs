@@ -78,7 +78,7 @@ impl PublishEffect for SpawnPublishEffect {
                 // `--manifest-path` is resolved against the repo root
                 // (the paths in the publication are repo-relative);
                 // the process itself runs at the package root.
-                let manifest = self.repo_root.join(&target.manifest);
+                let manifest = join_repo_relative(&self.repo_root, &target.manifest);
                 // The plan's publish contract names the registry (§13);
                 // the adapter's grammar maps it — the default
                 // registries ride the tool's own default, any other
@@ -204,14 +204,22 @@ impl PublishEffect for SpawnPublishEffect {
     }
 }
 
+/// Joins a repo-relative path (the plan contract's `/`-separated
+/// spelling) onto `repo_root` component-wise, so the result is a
+/// native path on every platform (a single `join` of the raw string
+/// leaves mixed separators on Windows).
+fn join_repo_relative(repo_root: &Path, rel: &str) -> std::path::PathBuf {
+    let mut joined = repo_root.to_path_buf();
+    for component in rel.split('/').filter(|component| !component.is_empty()) {
+        joined.push(component);
+    }
+    joined
+}
+
 /// The package root as a native path: `repo_root` joined with the
 /// target's repo-relative root (`""` = the repo root itself).
 fn package_root(repo_root: &Path, target: &PublishTarget) -> std::path::PathBuf {
-    if target.manifest_dir.is_empty() {
-        repo_root.to_path_buf()
-    } else {
-        repo_root.join(&target.manifest_dir)
-    }
+    join_repo_relative(repo_root, &target.manifest_dir)
 }
 
 /// The live registry routing: the two §13 clients over the blocking
