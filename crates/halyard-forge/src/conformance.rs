@@ -21,7 +21,7 @@
 //!
 //! Persistence nuances (GET-by-tag-first, rewrite-in-place) are real
 //! adapter obligations but stay in each adapter's own contract tests:
-//! the [`PreviewForge`] forecast persists nothing by design, so a
+//! the [`crate::PreviewForge`] forecast persists nothing by design, so a
 //! persistence assertion would be a forecast bug, not a conformance one.
 //!
 //! A conformance run is a test asset, not runtime machinery: it lives in

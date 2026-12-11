@@ -478,7 +478,7 @@ fn write_tree_objects(
 /// HEAD (the snapshot the plan was computed from, so the Release PR's
 /// diff is exactly the version edits) or none on an unborn HEAD. The
 /// identity is the shell-owned git config + clock pair (§11.1 step 2's
-/// rule), carried by [`TaggerIdentity`].
+/// rule), carried by [`crate::tag::TaggerIdentity`].
 ///
 /// Nothing moves a ref: the commit exists locally only until
 /// [`push_release_branch`] moves the release branch under the CAS lease.

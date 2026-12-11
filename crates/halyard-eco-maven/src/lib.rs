@@ -25,7 +25,7 @@
 //! existing workspace-inheritance machinery (one edit site, on the
 //! aggregator pom). A member's `<parent>` coordinates must match the
 //! aggregator that listed it (*"uses the POM it finds there only if its
-//! coordinates match the <parent> element"* — a mismatch refuses
+//! coordinates match the `<parent>` element"* — a mismatch refuses
 //! instead of guessing). Nested poms nothing claims are skipped (the
 //! orphan-manifest posture).
 //!
@@ -129,7 +129,7 @@ impl EcosystemAdapter for MavenAdapter {
                 });
             };
             // The documented parent rule: the POM is used *"only if its
-            // coordinates match the <parent> element"* — the member's
+            // coordinates match the `<parent>` element"* — the member's
             // parent must name the aggregator that listed it.
             if parent.group_id != member.parent_coordinates.0
                 || parent.artifact_id != member.parent_coordinates.1

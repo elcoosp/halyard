@@ -4,7 +4,7 @@
 //! edited literals (invariant I4).
 //!
 //! The planner emits patches whose spans come from discovery's
-//! [`inner_span`](crate::inner_span) sites: the span covers the version
+//! `inner_span` sites: the span covers the version
 //! string's **inner bytes** (npm `json_span` convention; the quoted
 //! literal without its delimiters), and the patch text is the plan's
 //! semver target. This module:

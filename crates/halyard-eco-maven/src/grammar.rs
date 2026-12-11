@@ -12,7 +12,7 @@
 //!   set of projects by listing them as modules, which are relative
 //!   paths to the directories or the POM files of those projects"*, and
 //!   the parent lookup rides *"...uses the POM it finds there only if
-//!   its coordinates match the <parent> element"*;
+//!   its coordinates match the `<parent>` element"*;
 //! - versions: `ComparableVersion` admits arbitrary strings — the
 //!   scanner captures the value verbatim (trimmed, with its byte span);
 //!   the semver-canonical decision lives in the adapter, never here.

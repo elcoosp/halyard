@@ -20,7 +20,7 @@ const APP_CSPROJ: &str = r#"<?xml version="1.0" encoding="utf-8"?>
   <ItemGroup>
     <PackageReference Include="Newtonsoft.Json" Version="13.0.3" />
     <ProjectReference Include="..\lib\Lib.csproj" />
-    <ProjectReference Include="..\src\tools\Tools.csproj" />
+    <ProjectReference Include="..\tools\Tools.csproj" />
   </ItemGroup>
 </Project>
 "#;

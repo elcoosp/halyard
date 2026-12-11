@@ -47,17 +47,40 @@ impl FakeForge {
         });
         let server = Arc::clone(&forge);
         let handle = thread::spawn(move || {
-            while let Ok((mut stream, _addr)) = listener.accept() {
-                if server.serve_one(&mut stream).is_err() {
-                    return;
-                }
-                if server
-                    .script
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .is_empty()
-                {
-                    return;
+            // Poll accept() with an idle deadline: a test whose binary
+            // exited with scripted responses unconsumed must fail its
+            // assertions, not wedge the harness forever waiting for a
+            // connection that will never arrive (the join below blocks
+            // until this thread returns).
+            if listener.set_nonblocking(true).is_err() {
+                return;
+            }
+            let mut idle_since = std::time::Instant::now();
+            loop {
+                match listener.accept() {
+                    Ok((mut stream, _addr)) => {
+                        idle_since = std::time::Instant::now();
+                        let _ = stream.set_nonblocking(false);
+                        let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(30)));
+                        if server.serve_one(&mut stream).is_err() {
+                            return;
+                        }
+                        if server
+                            .script
+                            .lock()
+                            .unwrap_or_else(PoisonError::into_inner)
+                            .is_empty()
+                        {
+                            return;
+                        }
+                    }
+                    Err(ref error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                        if idle_since.elapsed() > std::time::Duration::from_secs(60) {
+                            return;
+                        }
+                        thread::sleep(std::time::Duration::from_millis(10));
+                    }
+                    Err(_) => return,
                 }
             }
         });
@@ -156,13 +179,18 @@ impl FakeForge {
             404 => "Not Found",
             _ => "OK",
         };
+        // `Connection: close` + an explicit shutdown: this fake serves
+        // one request per connection, and the pooled ureq agent must
+        // not reuse a socket the server is about to drop (a reuse race
+        // reads as a stalled response until the transport timeout).
         let response = format!(
-            "HTTP/1.1 {status} {reason}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{}",
+            "HTTP/1.1 {status} {reason}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
             payload.len(),
             payload
         );
         stream.write_all(response.as_bytes())?;
         stream.flush()?;
+        let _ = stream.shutdown(std::net::Shutdown::Both);
         Ok(())
     }
 
@@ -539,8 +567,18 @@ fn gitlab_probe_offline_origin(fx: &mut GitFixture) -> Result<(), BoxError> {
 
 fn offline_origin_rewrite(fx: &mut GitFixture, origin: &str) -> Result<(), BoxError> {
     let parent = fx.root().parent().ok_or("fixture root has a parent")?;
+    // The bare probe repo must be unique per fixture (the fixture dir
+    // name carries label + pid): every lane probes the same slug
+    // (`halyard-demo`), so a slug-only name made parallel tests share
+    // one bare repo — racing `ls-remote` probes and CAS pushes on the
+    // same release branch desynchronised the scripted forge exchange.
+    let fixture_name = fx
+        .root()
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default();
     let bare = parent.join(format!(
-        "origin-probe-{}.git",
+        "origin-probe-{}-{fixture_name}.git",
         origin
             .split('/')
             .next_back()
@@ -548,6 +586,7 @@ fn offline_origin_rewrite(fx: &mut GitFixture, origin: &str) -> Result<(), BoxEr
             .strip_suffix(".git")
             .unwrap_or_default()
     ));
+    let _ = std::fs::remove_dir_all(&bare);
     fx.run_git(&["init", "--bare", bare.to_string_lossy().as_ref()])?;
     fx.run_git(&[
         "config",

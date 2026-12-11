@@ -3,7 +3,12 @@ name: Nightly
 # M0.1 nightly lanes (§15.1/§6): fuzz, replay/differential corpus runs,
 # real-forge smoke, Miri and mutation testing. Jobs arm themselves as their
 # targets land (guarded by file existence) so this file never needs edits
-# per milestone — a job with no target is skipped by its `if`.
+# per milestone — a job with no target is skipped. The guards ride tiny
+# pre-jobs (`needs.<guard>.outputs.present`): `hashFiles()` is NOT a
+# recognized function in a job-level `if` (the workflow then fails to
+# parse at all — recorded 2026-12-11 after every push produced a
+# 0-job "workflow file issue" run), so file existence is probed with a
+# shell test in the guard job instead.
 
 on:
   schedule:
@@ -14,10 +19,26 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  fuzz-target:
+    name: fuzz target present
+    runs-on: ubuntu-latest
+    outputs:
+      present: ${{ steps.check.outputs.present }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: check
+        run: |
+          if [ -n "$(find fuzz -type f -print -quit 2>/dev/null)" ]; then
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "present=false" >> "$GITHUB_OUTPUT"
+          fi
+
   fuzz:
     name: cargo-fuzz (nightly)
     runs-on: ubuntu-latest
-    if: hashFiles('fuzz/**') != ''
+    needs: fuzz-target
+    if: needs.fuzz-target.outputs.present == 'true'
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
@@ -34,10 +55,26 @@ jobs:
             cargo fuzz run "$target" -- -max_total_time=300
           done
 
+  miri-target:
+    name: halyard-cache present
+    runs-on: ubuntu-latest
+    outputs:
+      present: ${{ steps.check.outputs.present }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: check
+        run: |
+          if [ -n "$(find crates/halyard-cache -type f -print -quit 2>/dev/null)" ]; then
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "present=false" >> "$GITHUB_OUTPUT"
+          fi
+
   miri:
     name: Miri (halyard-cache)
     runs-on: ubuntu-latest
-    if: hashFiles('crates/halyard-cache/**') != ''
+    needs: miri-target
+    if: needs.miri-target.outputs.present == 'true'
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
@@ -47,10 +84,26 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo +nightly miri test -p halyard-cache
 
+  corpus-replay-target:
+    name: corpus manifest present
+    runs-on: ubuntu-latest
+    outputs:
+      present: ${{ steps.check.outputs.present }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: check
+        run: |
+          if [ -f corpus/manifest.toml ]; then
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "present=false" >> "$GITHUB_OUTPUT"
+          fi
+
   corpus-replay:
     name: corpus fetch + replay smoke
     runs-on: ubuntu-latest
-    if: hashFiles('corpus/manifest.toml') != ''
+    needs: corpus-replay-target
+    if: needs.corpus-replay-target.outputs.present == 'true'
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
@@ -60,11 +113,27 @@ jobs:
       # M2.7 adds the full replay run over all clones.
       - run: cargo run -p xtask -- corpus fetch --shallow --only fd
 
+  differential-target:
+    name: halyard-eco-cargo present
+    runs-on: ubuntu-latest
+    outputs:
+      present: ${{ steps.check.outputs.present }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: check
+        run: |
+          if [ -n "$(find crates/halyard-eco-cargo -type f -print -quit 2>/dev/null)" ]; then
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "present=false" >> "$GITHUB_OUTPUT"
+          fi
+
   differential:
     name: differential vs upstream tools
     runs-on: ubuntu-latest
     # Differential harness lands with the cargo ecosystem adapter (M3).
-    if: hashFiles('crates/halyard-eco-cargo/**') != ''
+    needs: differential-target
+    if: needs.differential-target.outputs.present == 'true'
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
@@ -91,10 +160,26 @@ jobs:
         env:
           HALYARD_FORGE_TOKEN: ${{ secrets.FORGE_SMOKE_TOKEN }}
 
+  mutation-target:
+    name: halyard-core tests present
+    runs-on: ubuntu-latest
+    outputs:
+      present: ${{ steps.check.outputs.present }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: check
+        run: |
+          if [ -n "$(find crates/halyard-core/tests -type f -print -quit 2>/dev/null)" ]; then
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "present=false" >> "$GITHUB_OUTPUT"
+          fi
+
   mutation:
     name: mutation testing (rotating crate)
     runs-on: ubuntu-latest
-    if: hashFiles('crates/halyard-core/tests/**') != ''
+    needs: mutation-target
+    if: needs.mutation-target.outputs.present == 'true'
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
