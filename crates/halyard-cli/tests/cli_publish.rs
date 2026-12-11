@@ -125,35 +125,73 @@ fn publish_enabled_config() -> &'static str {
     "[publish]\nenabled = true\n"
 }
 
-/// The shim executable's path for `tool` on this platform: a batch
-/// file on Windows (a bare `Command::new(tool)` resolves it through
-/// PATHEXT), a shell script elsewhere.
+/// The shim executable's path for `tool` on this platform: a
+/// compiled `.exe` on Windows (a bare `Command::new(tool)` resolves
+/// only executables there — batch files are not picked up), a shell
+/// script elsewhere.
 fn shim_path(dir: &std::path::Path, tool: &str) -> std::path::PathBuf {
     if cfg!(windows) {
-        dir.join(format!("{tool}.cmd"))
+        dir.join(format!("{tool}.exe"))
     } else {
         dir.join(tool)
     }
+}
+
+const RECORDING_SHIM_UNIX: &str =
+    "#!/bin/sh\nprintf '%s\\n' \"$@\" >> \"$HALYARD_SHIM_LOG\"\nexit 0\n";
+
+const RECORDING_SHIM_RS: &str = "fn main() {\n\
+    let args: Vec<String> = std::env::args().skip(1).collect();\n\
+    let log = std::env::var(\"HALYARD_SHIM_LOG\").unwrap_or_default();\n\
+    if !log.is_empty() {\n\
+    use std::io::Write;\n\
+    if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(&log) {\n\
+    let _ = writeln!(file, \"{}\", args.join(\" \"));\n\
+    }\n\
+    }\n\
+    }\n";
+
+/// Writes one shim executable for `tool` from its two bodies: the
+/// shell script (Unix) or the Rust source compiled with `rustc`
+/// (Windows — the toolchain that built the tests is on PATH).
+fn write_shim_file(
+    dir: &std::path::Path,
+    tool: &str,
+    unix_body: &str,
+    windows_source: &str,
+) -> Result<std::path::PathBuf, BoxError> {
+    let script = shim_path(dir, tool);
+    if cfg!(windows) {
+        let source = dir.join(format!("{tool}-shim.rs"));
+        std::fs::write(&source, windows_source)?;
+        let rustc = std::env::var("RUSTC").unwrap_or_else(|_| "rustc".to_owned());
+        let status = Command::new(&rustc)
+            .arg("-O")
+            .arg(&source)
+            .arg("-o")
+            .arg(&script)
+            .status()?;
+        if !status.success() {
+            return Err(format!("compiling the {tool} shim failed").into());
+        }
+    } else {
+        std::fs::write(&script, unix_body)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mut perms = std::fs::metadata(&script)?.permissions();
+            perms.set_mode(0o755);
+            std::fs::set_permissions(&script, perms)?;
+        }
+    }
+    Ok(script)
 }
 
 /// Writes the recording shim for `tool`: appends its argv to
 /// `$HALYARD_SHIM_LOG` and exits 0 (the packaged tool never runs;
 /// the argv is the assertion).
 fn write_shim(dir: &std::path::Path, tool: &str) -> Result<(), BoxError> {
-    let script = shim_path(dir, tool);
-    let body = if cfg!(windows) {
-        "@echo off\r\necho %*>>\"%HALYARD_SHIM_LOG%\"\r\nexit /b 0\r\n"
-    } else {
-        "#!/bin/sh\nprintf '%s\\n' \"$@\" >> \"$HALYARD_SHIM_LOG\"\nexit 0\n"
-    };
-    std::fs::write(&script, body)?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let mut perms = std::fs::metadata(&script)?.permissions();
-        perms.set_mode(0o755);
-        std::fs::set_permissions(&script, perms)?;
-    }
+    write_shim_file(dir, tool, RECORDING_SHIM_UNIX, RECORDING_SHIM_RS)?;
     Ok(())
 }
 
@@ -260,14 +298,11 @@ fn publish_dry_gated_rows_follow_a_broken_tool() -> Result<(), BoxError> {
     let fx = build_workspace("broken", publish_enabled_config())?;
     let shim = write_cargo_shim("shim-broken")?;
     // Overwrite the shim with a failing one.
-    let script = shim_path(&shim, "cargo");
-    std::fs::write(
-        &script,
-        if cfg!(windows) {
-            "@echo off\r\nexit /b 101\r\n"
-        } else {
-            "#!/bin/sh\nexit 101\n"
-        },
+    let script = write_shim_file(
+        &shim,
+        "cargo",
+        "#!/bin/sh\nexit 101\n",
+        "fn main() { std::process::exit(101); }\n",
     )?;
     #[cfg(unix)]
     {
@@ -313,16 +348,14 @@ fn publish_failure_message_scrubs_the_resolved_token() -> Result<(), BoxError> {
     let log = fixture_dir("shim-log-scrub")?.join("argv.log");
     // A failing tool that echoes the token it was handed (the
     // misconfigured-tool leak the scrubbing exists for).
-    let script = shim_path(&shim, "cargo");
-    std::fs::write(
-        &script,
-        if cfg!(windows) {
-            format!(
-                "@echo off\r\necho upload rejected: token {TOKEN} invalid >&2\r\nexit /b 101\r\n"
-            )
-        } else {
-            format!("#!/bin/sh\necho \"upload rejected: token {TOKEN} invalid\" >&2\nexit 101\n")
-        },
+    let script = write_shim_file(
+        &shim,
+        "cargo",
+        &format!("#!/bin/sh\necho \"upload rejected: token {TOKEN} invalid\" >&2\nexit 101\n"),
+        &format!(
+            "fn main() {{ eprintln!(\"upload rejected: token {TOKEN} invalid\"); \
+             std::process::exit(101); }}\n"
+        ),
     )?;
     #[cfg(unix)]
     {
