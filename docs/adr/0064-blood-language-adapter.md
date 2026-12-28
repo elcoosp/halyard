@@ -147,7 +147,11 @@ contract, ADR-0055, is untouched); no new error code is needed.
   and no native refresh is wired; `workspace.blood` `grants`/`batches`
   and `package.blood` capabilities are consumed unmodeled (they never
   affect versioning); the `toolchain` pin is parsed and validated but
-  no toolchain-version planning exists.
+  no toolchain-version planning exists; the §11.1 tag phase's
+  manifest-vs-tag reconciliation is manifest-version-based (the Go
+  cell's existing tag-only shape), so a tag-only Blood row's tag
+  precondition is reported as nothing owed — the plan and the tag
+  template are the contract, not the reconciliation.
 
 ## Alternatives considered
 
