@@ -11,6 +11,7 @@ members = [
     "crates/halyard-conventional",
     "crates/halyard-core",
     "crates/halyard-discover",
+    "crates/halyard-eco-blood",
     "crates/halyard-eco-cargo",
     "crates/halyard-eco-dart",
     "crates/halyard-eco-docker",
@@ -89,6 +90,7 @@ halyard-config = { path = "crates/halyard-config", features = ["schema-gen"] }
 halyard-conventional = { path = "crates/halyard-conventional" }
 halyard-core = { path = "crates/halyard-core", features = ["schema-gen"] }
 halyard-discover = { path = "crates/halyard-discover" }
+halyard-eco-blood = { path = "crates/halyard-eco-blood" }
 halyard-eco-cargo = { path = "crates/halyard-eco-cargo" }
 halyard-eco-dart = { path = "crates/halyard-eco-dart" }
 halyard-eco-docker = { path = "crates/halyard-eco-docker" }

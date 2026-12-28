@@ -7,7 +7,8 @@
 //!    (`Cargo.toml`, `package.json`, `pnpm-workspace.yaml`,
 //!    `pyproject.toml`, `go.mod`/`go.work`, `pom.xml`,
 //!    `build.gradle`/`build.gradle.kts`, SDK-style `.csproj`,
-//!    `pubspec.yaml`, `.gemspec`, `Dockerfile`) plus the config-declared
+//!    `pubspec.yaml`, `.gemspec`, `Dockerfile`, `package.blood`/
+//!    `workspace.blood`) plus the config-declared
 //!    `[[generic]]` version files (M8 ADR-0062) into a [`DiscoverCtx`];
 //!    no subprocess is ever spawned
 //!    (invariant I6).
@@ -123,6 +124,12 @@ fn adapters() -> Vec<AdapterEntry> {
             ecosystem: Ecosystem::Docker,
             adapter: Box::new(halyard_eco_docker::DockerAdapter::new()),
         },
+        // M8 (ADR-0064): the blood adapter joins the fixed dispatch
+        // order after docker (§6.1 merge order: cargo first).
+        AdapterEntry {
+            ecosystem: Ecosystem::Blood,
+            adapter: Box::new(halyard_eco_blood::BloodAdapter::new()),
+        },
     ]
 }
 
@@ -141,8 +148,9 @@ pub fn registered_adapters() -> Vec<&'static dyn EcosystemAdapter> {
     static DART: halyard_eco_dart::DartAdapter = halyard_eco_dart::DartAdapter;
     static RUBYGEMS: halyard_eco_rubygems::RubyGemsAdapter = halyard_eco_rubygems::RubyGemsAdapter;
     static DOCKER: halyard_eco_docker::DockerAdapter = halyard_eco_docker::DockerAdapter;
+    static BLOOD: halyard_eco_blood::BloodAdapter = halyard_eco_blood::BloodAdapter;
     vec![
-        &CARGO, &NPM, &PYPI, &GO, &MAVEN, &NUGET, &DART, &RUBYGEMS, &DOCKER,
+        &CARGO, &NPM, &PYPI, &GO, &MAVEN, &NUGET, &DART, &RUBYGEMS, &DOCKER, &BLOOD,
     ]
 }
 
@@ -210,6 +218,30 @@ pub fn discover_from_ctx(
         members,
         TagTemplate::independent_default(),
     );
+    // M8 (ADR-0064): Blood releases the whole repository at one
+    // `v{version}` tag, so its packages form a fixed group: every member
+    // shares the strongest bump and one shared version/tag per release.
+    let blood_members: Vec<PkgId> = workspace
+        .packages()
+        .iter()
+        .filter(|pkg| pkg.ecosystem == Ecosystem::Blood)
+        .map(|pkg| pkg.id)
+        .collect();
+    if !blood_members.is_empty() {
+        let blood_name = workspace.intern("blood");
+        let tag_template = halyard_eco_blood::tag::template();
+        let gid = workspace.add_group(
+            blood_name,
+            GroupPolicy::Fixed,
+            blood_members.clone(),
+            tag_template,
+        );
+        for id in blood_members {
+            if let Some(pkg) = workspace.package_mut(id) {
+                pkg.group = gid;
+            }
+        }
+    }
     // Resolve proven-internal dependency rows to edges (§5.3: out edges
     // to workspace members only).
     for (ecosystem, rows) in &raw_rows {
@@ -441,7 +473,14 @@ pub fn collect_ctx(
             // walk (root and nested; suffixed variants are the
             // recorded-open superset).
             || rel == "Dockerfile"
-            || rel.ends_with("/Dockerfile");
+            || rel.ends_with("/Dockerfile")
+            // M8 (ADR-0064): the blood adapter owns the package.blood /
+            // workspace.blood block-literal grammar — every manifest
+            // joins the walk (root and nested).
+            || rel == "package.blood"
+            || rel.ends_with("/package.blood")
+            || rel == "workspace.blood"
+            || rel.ends_with("/workspace.blood");
         if !is_manifest {
             continue;
         }

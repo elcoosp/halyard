@@ -5,7 +5,7 @@ discovery orchestrator / graph module
 
 ## What it means
 
-The repository contains neither a workspace nor a package: no root `[package]`/`[workspace]` in `Cargo.toml`, no root `package.json`, no root `pyproject.toml`, no root `go.mod`/`go.work`, no root `pom.xml`, no root SDK-style `.csproj`, no root `pubspec.yaml` and no root `.gemspec`.
+The repository contains neither a workspace nor a package: no root `[package]`/`[workspace]` in `Cargo.toml`, no root `package.json`, no root `pyproject.toml`, no root `go.mod`/`go.work`, no root `pom.xml`, no root SDK-style `.csproj`, no root `pubspec.yaml`, no root `.gemspec`, no root `Dockerfile` and no root `package.blood`.
 
 ## Cause
 
@@ -18,6 +18,6 @@ Run in the repository root, or add a root manifest. `halyard plan` needs at leas
 ## Command
 
 ```bash
-ls Cargo.toml package.json pyproject.toml go.mod go.work pom.xml '*.csproj' pubspec.yaml '*.gemspec'
+ls Cargo.toml package.json pyproject.toml go.mod go.work pom.xml '*.csproj' pubspec.yaml '*.gemspec' Dockerfile package.blood
 pwd
 ```

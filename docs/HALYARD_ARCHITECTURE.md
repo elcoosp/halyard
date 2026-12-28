@@ -460,6 +460,32 @@ The suffixed/`-f` manifest variants, stage-reachability modeling
 `FROM`-based chain), the argv arm, the docker.io probe, and the
 corpus-lane replay stay the recorded-open remainders.)*
 
+*(As-built note, 2026-12-28 (ADR-0064): the workspace's 31st member is
+the M8 **Blood language** cell — the `halyard-eco-blood` adapter (the
+hand-rolled `package.blood` / `workspace.blood` block-literal parser,
+the VERIFIED grammar in `docs/research/blood-manifests.md` from `blood
+guide packages` on toolchain 0.0.25 and the real `elcoosp`
+repositories), the tag-only repository-tag versioning (`v{version}`
+evaluation at the repository root for every workspace member — Blood
+has no registry: *"push it to Git and tag it (`git tag v0.1.0 && git
+push --tags`). Others add `github:owner/mylib@v0.1.0`, with `--path`
+for a folder in a bigger repository."* — and the optional manifest
+`version:` row is not maintained in the real libraries), the member
+glob expansion (`pkg/*` one level, `pkg/**` all, `.` the root; a
+members entry with no committed manifest is skipped with a
+`missing-member` warning), the workspace-proven internal edges
+(no-source deps by member name, `.Path` resolved relative to the
+package root; `.Blood` and `.Git` pins stay external), the discovery-
+level **fixed** Blood group so a workspace plans one shared version and
+one tag per release, the repo-root `CHANGELOG.md`, the tag-only
+fail-closed edit seam (`package.blood`/`workspace.blood` routed to
+`blood`; the tag-target probe's explicit `blood` arm returns `None`),
+and the no-publish-decision row shape (`publish: None`, the Go shape).
+The xtask layer rule (`halyard-eco-blood`: core + `semver`; 31 crates
+✓). A `blood`-native lockfile patcher (members never appear in
+`package.lock`), `grants`/`batches` modeling, and toolchain-version
+planning stay the recorded-open remainders.)*
+
 ### 7.2 Dependency rules (enforced by `cargo-deny` + a custom `xtask check-layers`)
 `core` depends on nothing but `semver`, `smallvec`, `bstr`, `blake3`, `serde`. `eco-*`, `git`, `forge`, `registry` depend on `core` only. `cli` depends on all. No crate depends on `cli`.
 
