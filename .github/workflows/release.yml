@@ -50,12 +50,9 @@ jobs:
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y musl-tools
 
-      - name: Install the aarch64 musl cross toolchain
+      - name: Install the cross builder (the aarch64 musl target)
         if: matrix.target == 'aarch64-unknown-linux-musl'
-        run: |
-          curl -fsSL https://musl.cc/aarch64-linux-musl-cross.tgz | tar -xz -C /tmp
-          echo "/tmp/aarch64-linux-musl-cross/bin" >> "$GITHUB_PATH"
-          echo "CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER=aarch64-linux-musl-gcc" >> "$GITHUB_ENV"
+        run: cargo install cross --locked
 
       - name: Resolve the asset name
         id: asset
@@ -68,7 +65,12 @@ jobs:
           fi
 
       - name: Build the static binary
+        if: matrix.target != 'aarch64-unknown-linux-musl'
         run: cargo build --release --target ${{ matrix.target }} --package halyard-cli
+
+      - name: Build the static binary (aarch64 musl via cross)
+        if: matrix.target == 'aarch64-unknown-linux-musl'
+        run: cross build --release --target ${{ matrix.target }} --package halyard-cli
 
       - name: Package the release asset (tar.gz)
         if: runner.os != 'Windows'
