@@ -140,7 +140,7 @@ jobs:
       - name: Generate the CycloneDX SBOM (the M5.4 SBOM row)
         run: |
           cargo cyclonedx --manifest-path crates/halyard-cli/Cargo.toml -f json --all-features --override-filename halyard-cyclonedx.json
-          mv crates/halyard-cli/halyard-cyclonedx.json dist/halyard-cyclonedx.json
+          mv crates/halyard-cli/halyard-cyclonedx.json.json dist/halyard-cyclonedx.json
 
       # The M5.4 cosign row (ADR-0054): the keyless signatures. The
       # installer is the pinned sigstore action; every release blob —

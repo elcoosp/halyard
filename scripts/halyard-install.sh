@@ -67,9 +67,9 @@ if [ -z "$expected" ]; then
   exit 1
 fi
 if command -v sha256sum >/dev/null 2>&1; then
-  printf '%s\n' "$expected" | sha256sum -c - >/dev/null
+  (cd "$tmp" && printf '%s\n' "$expected" | sha256sum -c - >/dev/null)
 elif command -v shasum >/dev/null 2>&1; then
-  printf '%s\n' "$expected" | shasum -a 256 -c - >/dev/null
+  (cd "$tmp" && printf '%s\n' "$expected" | shasum -a 256 -c - >/dev/null)
 else
   echo "halyard-install: sha256sum or shasum is required to verify the download" >&2
   exit 1
