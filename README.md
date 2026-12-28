@@ -29,15 +29,28 @@ flowchart LR
 
 ## Quickstart
 
-Requires a stable Rust toolchain.
+Install the prebuilt static binary (Linux x86_64/aarch64, macOS x86_64/arm64 — no Rust toolchain needed):
 
 ```bash
-# install from git (pre-1.0; crates.io release pending)
+curl -LsSf https://github.com/elcoosp/halyard/releases/latest/download/halyard-install.sh | sh
+# installs to ~/.local/bin (override with HALYARD_INSTALL_DIR; pin with HALYARD_VERSION=v0.1.0)
+# or build from source:
 cargo install --git https://github.com/elcoosp/halyard --package halyard-cli --locked
+```
 
+Then, in your repository:
+
+```bash
 cd your-monorepo
-halyard plan      # works with zero config in standard Cargo + pnpm layouts
+halyard plan      # works with zero config in standard Cargo + pnpm layouts, and for Blood workspaces
 halyard init      # optional: scaffold halyard.toml to customize
+```
+
+In CI, the installer appends the install dir to `GITHUB_PATH`, so this one-liner is the whole setup:
+
+```yaml
+      - run: curl -LsSf https://github.com/elcoosp/halyard/releases/latest/download/halyard-install.sh | sh
+      - run: halyard plan --format json
 ```
 
 `halyard plan` prints each package's next version, the changelog preview, and the files it would edit. When the plan looks right, `halyard pr` opens the Release PR; after it merges, `halyard release` creates the tags and `halyard publish` ships to the registries.

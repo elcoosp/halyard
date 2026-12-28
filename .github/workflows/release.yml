@@ -168,3 +168,13 @@ jobs:
             dist/*.sigstore.json \
             dist/halyard-*.tar.gz \
             dist/halyard-*.zip
+
+      - name: Upload the one-line installer (halyard-install.sh)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp scripts/halyard-install.sh dist/halyard-install.sh
+          gh release upload "${GITHUB_REF_NAME}" \
+            --repo elcoosp/halyard \
+            --clobber \
+            dist/halyard-install.sh
