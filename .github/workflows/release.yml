@@ -33,10 +33,14 @@ jobs:
             target: x86_64-unknown-linux-musl
           - os: ubuntu-latest
             target: aarch64-unknown-linux-musl
-          - os: macos-latest
+          # The macOS targets cross-compile from Linux with zig cc: the
+          # GitHub-hosted macOS runners are unavailable on this repo.
+          - os: ubuntu-latest
             target: x86_64-apple-darwin
-          - os: macos-latest
+            cross: zigbuild
+          - os: ubuntu-latest
             target: aarch64-apple-darwin
+            cross: zigbuild
           - os: windows-latest
             target: x86_64-pc-windows-msvc
     steps:
@@ -47,12 +51,19 @@ jobs:
           targets: ${{ matrix.target }}
 
       - name: Install the musl toolchain (the static Linux targets)
-        if: runner.os == 'Linux'
+        if: matrix.target == 'x86_64-unknown-linux-musl'
         run: sudo apt-get update && sudo apt-get install -y musl-tools
 
       - name: Install the cross builder (the aarch64 musl target)
         if: matrix.target == 'aarch64-unknown-linux-musl'
         run: cargo install cross --locked
+
+      - name: Install the zig cross toolchain (the macOS targets)
+        if: matrix.cross == 'zigbuild'
+        run: |
+          sudo apt-get update && sudo apt-get install -y python3-pip
+          python3 -m pip install --break-system-packages ziglang cargo-zigbuild
+          echo "$(python3 -c 'import ziglang, os; print(os.path.dirname(ziglang.__file__))')" >> "$GITHUB_PATH"
 
       - name: Resolve the asset name
         id: asset
@@ -65,12 +76,16 @@ jobs:
           fi
 
       - name: Build the static binary
-        if: matrix.target != 'aarch64-unknown-linux-musl'
+        if: matrix.target != 'aarch64-unknown-linux-musl' && matrix.cross != 'zigbuild'
         run: cargo build --release --target ${{ matrix.target }} --package halyard-cli
 
       - name: Build the static binary (aarch64 musl via cross)
         if: matrix.target == 'aarch64-unknown-linux-musl'
         run: cross build --release --target ${{ matrix.target }} --package halyard-cli
+
+      - name: Build the static binary (the macOS targets via zig)
+        if: matrix.cross == 'zigbuild'
+        run: cargo zigbuild --release --target ${{ matrix.target }} --package halyard-cli
 
       - name: Package the release asset (tar.gz)
         if: runner.os != 'Windows'
