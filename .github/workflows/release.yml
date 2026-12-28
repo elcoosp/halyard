@@ -50,6 +50,13 @@ jobs:
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y musl-tools
 
+      - name: Install the aarch64 musl cross toolchain
+        if: matrix.target == 'aarch64-unknown-linux-musl'
+        run: |
+          curl -fsSL https://musl.cc/aarch64-linux-musl-cross.tgz | tar -xz -C /tmp
+          echo "/tmp/aarch64-linux-musl-cross/bin" >> "$GITHUB_PATH"
+          echo "CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER=aarch64-linux-musl-gcc" >> "$GITHUB_ENV"
+
       - name: Resolve the asset name
         id: asset
         shell: bash
@@ -72,9 +79,7 @@ jobs:
       - name: Package the release asset (zip)
         if: runner.os == 'Windows'
         shell: pwsh
-        run: |
-          Compress-Archive -Path "target/${{ matrix.target }}/release/halyard.exe" \
-            -DestinationPath "halyard-${{ matrix.target }}.zip"
+        run: Compress-Archive -Path "target/${{ matrix.target }}/release/halyard.exe" -DestinationPath "halyard-${{ matrix.target }}.zip"
 
       - name: Generate the build attestation (the M5.4 producer)
         uses: actions/attest@v4
