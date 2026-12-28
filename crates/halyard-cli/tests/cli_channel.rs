@@ -62,6 +62,10 @@ fn halyard(root: &std::path::Path, args: &[&str]) -> Result<(u8, String), BoxErr
         .arg(root)
         .args(args)
         .env("NO_COLOR", "1")
+        // A GitHub Actions pull_request run exports the PR head branch;
+        // the fixture's own checkout is the branch under test (the
+        // branch-bound channel cases). Keep the subprocess hermetic.
+        .env_remove("GITHUB_HEAD_REF")
         .output()?;
     let text = format!(
         "{}{}",

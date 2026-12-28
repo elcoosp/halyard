@@ -384,6 +384,9 @@ fn adapter_for<'a>(
                 // M8 (ADR-0063): the docker adapter's semantic patch
                 // owns the OCI version label.
                 "Dockerfile" => Some("docker"),
+                // M8 (ADR-0064): the blood adapter's tag-only seam owns
+                // the package.blood / workspace.blood grammar.
+                "package.blood" | "workspace.blood" => Some("blood"),
                 _ => None,
             };
             by_name

@@ -280,6 +280,9 @@ pub enum ManifestFormat {
     /// ADR-0062) — the file is user-defined text located by the
     /// declared regex; the format any manifest error on it reports.
     Text,
+    /// A Blood manifest (`package.blood` / `workspace.blood` — the
+    /// hand-rolled block-literal parser, M8 ADR-0064).
+    Blood,
 }
 
 /// Discovery errors (§15.4 `E-DISC-*`). Every variant carries a stable
@@ -389,7 +392,7 @@ impl std::fmt::Display for DiscoverError {
                 f,
                 "no package or workspace found: expected a Cargo.toml with [package]/[workspace], \
                  a package.json, a pyproject.toml, a go.mod, a pom.xml, a .csproj, a \
-                 pubspec.yaml or a .gemspec at the repository root"
+                 pubspec.yaml, a .gemspec, a Dockerfile or a package.blood at the repository root"
             ),
             Self::Duplicate {
                 name,

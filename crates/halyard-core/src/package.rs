@@ -85,6 +85,13 @@ pub enum Ecosystem {
     /// carries no argv grammar yet (the row publishes as the engine's
     /// disabled shape).
     Docker,
+    /// The Blood language ecosystem (`package.blood` manifests,
+    /// `workspace.blood` workspaces, M8 — ADR-0064): the tag-only cell —
+    /// Blood has no registry, the release artifact is the repository's
+    /// `vX.Y.Z` tag, one tag covers every workspace member, and the
+    /// manifest `version:` row is optional and not maintained (the tag
+    /// is the version truth). Rows carry no publish decision.
+    Blood,
     /// Adapter-defined ecosystem; the symbol resolves through the
     /// workspace [`Interner`].
     Custom(Sym),
@@ -93,7 +100,7 @@ pub enum Ecosystem {
 impl Ecosystem {
     /// Stable identifier used in plans and tag templates: `cargo`,
     /// `npm`, `pypi`, `go`, `maven`, `nuget`, `dart`, `rubygems`,
-    /// `generic`, `docker`, or the interner-resolved custom name
+    /// `generic`, `docker`, `blood`, or the interner-resolved custom name
     /// (`custom` for a foreign symbol).
     pub fn resolve<'a>(&self, interner: &'a Interner) -> &'a str {
         match self {
@@ -107,17 +114,19 @@ impl Ecosystem {
             Self::RubyGems => "rubygems",
             Self::Generic => "generic",
             Self::Docker => "docker",
+            Self::Blood => "blood",
             Self::Custom(sym) => interner.get(*sym).unwrap_or("custom"),
         }
     }
 
     /// Whether the ecosystem carries its version in the **release tag**
     /// rather than a manifest row (`go.mod` has no version field — the
-    /// version is the repository's semver tag, M8 ADR-0057). Tag-only
-    /// packages plan from the release base tag (§8.2) instead of being
-    /// skipped for a missing manifest version.
+    /// version is the repository's semver tag, M8 ADR-0057; Blood has no
+    /// registry and one repository tag releases the workspace, M8
+    /// ADR-0064). Tag-only packages plan from the release base tag
+    /// (§8.2) instead of being skipped for a missing manifest version.
     pub fn is_tag_only(&self) -> bool {
-        matches!(self, Self::Go)
+        matches!(self, Self::Go | Self::Blood)
     }
 }
 

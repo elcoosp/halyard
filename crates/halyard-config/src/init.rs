@@ -219,9 +219,9 @@ pub fn plan_init(survey: &InitSurvey, github: bool) -> Result<InitPlan, ConfigEr
             message: "discovery found no package manifests (looked for Cargo.toml, \
                       package.json, pnpm-workspace.yaml, pyproject.toml, go.mod/go.work, \
                       pom.xml, build.gradle/build.gradle.kts, .csproj, pubspec.yaml, \
-                      .gemspec and Dockerfile) — halyard plans Cargo, npm/pnpm, PyPI/uv, Go, \
-                      Maven/Gradle, NuGet, Dart/pub, RubyGems and Docker repositories; run \
-                      `halyard init` from the repository root"
+                      .gemspec, Dockerfile and package.blood) — halyard plans Cargo, \
+                      npm/pnpm, PyPI/uv, Go, Maven/Gradle, NuGet, Dart/pub, RubyGems, Docker \
+                      and Blood repositories; run `halyard init` from the repository root"
                 .to_owned(),
         });
     }

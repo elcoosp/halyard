@@ -2233,6 +2233,7 @@ impl ManifestVersionProbe for ShellProbe {
             "dart" => halyard_eco_dart::manifest_version(manifest),
             "rubygems" => halyard_eco_rubygems::manifest_version(manifest),
             "docker" => halyard_eco_docker::manifest_version(manifest),
+            "blood" => halyard_eco_blood::manifest_version(manifest),
             "generic" => self
                 .generic
                 .iter()
@@ -4054,7 +4055,7 @@ impl ActionSink {
     fn sink(&self) -> &dyn ActionWriter {
         self.real
             .as_ref()
-            .map_or_else(|| &self.preview as &dyn ActionWriter, |writer| writer)
+            .map_or(&self.preview as &dyn ActionWriter, |writer| writer)
     }
 
     /// Whether the run is inside a workflow step.

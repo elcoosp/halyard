@@ -9,6 +9,7 @@ repository.workspace = true
 
 [dependencies]
 halyard-core = { workspace = true }
+halyard-eco-blood = { workspace = true }
 halyard-eco-cargo = { workspace = true }
 halyard-eco-npm = { workspace = true }
 halyard-eco-gomod = { workspace = true }

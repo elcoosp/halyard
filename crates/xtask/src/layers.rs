@@ -262,6 +262,14 @@ const RULES: &[LayerRule] = &[
         workspace: &["halyard-core"],
         external: Some(&["semver"]),
     },
+    // M8 (ADR-0064): the blood adapter owns the package.blood /
+    // workspace.blood block-literal grammar over a hand-rolled lexer;
+    // no workspace deps beyond core.
+    LayerRule {
+        name: "halyard-eco-blood",
+        workspace: &["halyard-core"],
+        external: Some(&["semver"]),
+    },
     // M1.5/M1.6 orchestrator: walks the repo (`ignore`) and dispatches to
     // the adapters (§6.1/§6.2). `rayon` is deliberately absent — §6.2's
     // parallel parse uses scoped std threads until budgets demand more.
@@ -279,6 +287,7 @@ const RULES: &[LayerRule] = &[
             "halyard-eco-generic",
             "halyard-eco-rubygems",
             "halyard-eco-docker",
+            "halyard-eco-blood",
         ],
         external: Some(&["ignore"]),
     },
