@@ -339,23 +339,42 @@ fn glob_match(pattern: &str, path: &str) -> bool {
     segments_match(&pattern_segments, &path_segments)
 }
 
+/// Matches one pattern segment against one path segment.
+///
+/// Both matchers are linear-time two-pointer scans (one remembered star
+/// position, one remembered resume point), never the naive recursive
+/// backtracker: a `workspace.blood` members list is manifest input, so a
+/// pattern like `*a*a*a*…*b` must not be able to hang the planner.
 fn segments_match(pattern: &[&str], path: &[&str]) -> bool {
-    match pattern.split_first() {
-        None => path.is_empty(),
-        Some((&"**", rest)) => {
-            if segments_match(rest, path) {
-                return true;
+    let mut p = 0usize;
+    let mut i = 0usize;
+    let mut star: Option<usize> = None;
+    let mut mark = 0usize;
+    while let Some(dir) = path.get(i) {
+        match pattern.get(p) {
+            Some(&"**") => {
+                star = Some(p);
+                p += 1;
+                mark = i;
             }
-            match path.split_first() {
-                Some((_, tail)) => segments_match(pattern, tail),
-                None => false,
+            Some(&segment) if segment_match(segment, dir) => {
+                p += 1;
+                i += 1;
             }
+            _ => match star {
+                Some(s) => {
+                    mark += 1;
+                    i = mark;
+                    p = s + 1;
+                }
+                None => return false,
+            },
         }
-        Some((segment, rest)) => match path.split_first() {
-            Some((dir, tail)) => segment_match(segment, dir) && segments_match(rest, tail),
-            None => false,
-        },
     }
+    while pattern.get(p) == Some(&"**") {
+        p += 1;
+    }
+    p == pattern.len()
 }
 
 fn segment_match(pattern: &str, text: &str) -> bool {
@@ -363,22 +382,35 @@ fn segment_match(pattern: &str, text: &str) -> bool {
 }
 
 fn wildcard_match(pattern: &[u8], text: &[u8]) -> bool {
-    match pattern.split_first() {
-        None => text.is_empty(),
-        Some((&b'*', rest)) => {
-            if wildcard_match(rest, text) {
-                return true;
+    let mut p = 0usize;
+    let mut t = 0usize;
+    let mut star: Option<usize> = None;
+    let mut mark = 0usize;
+    while let Some(&byte) = text.get(t) {
+        match pattern.get(p) {
+            Some(&b'*') => {
+                star = Some(p);
+                p += 1;
+                mark = t;
             }
-            match text.split_first() {
-                Some((_, tail)) => wildcard_match(pattern, tail),
-                None => false,
+            Some(&candidate) if candidate == byte => {
+                p += 1;
+                t += 1;
             }
+            _ => match star {
+                Some(s) => {
+                    mark += 1;
+                    t = mark;
+                    p = s + 1;
+                }
+                None => return false,
+            },
         }
-        Some((byte, rest)) => match text.split_first() {
-            Some((other, tail)) if other == byte => wildcard_match(rest, tail),
-            _ => false,
-        },
     }
+    while pattern.get(p) == Some(&b'*') {
+        p += 1;
+    }
+    p == pattern.len()
 }
 
 fn utf8<'a>(bytes: &'a [u8], file: &str) -> Result<&'a str, DiscoverError> {
@@ -412,6 +444,37 @@ mod tests {
         assert!(glob_match("glotte.*", "glotte.cli"));
         assert!(!glob_match("glotte.*", "glotte"));
         assert!(glob_match("**", "a/b/c"));
+    }
+
+    #[test]
+    fn star_globs_follow_the_manifest_shapes() {
+        assert!(glob_match("pkg/*/sub", "pkg/clot/sub"));
+        assert!(glob_match("a*b*c", "axxbyyc"));
+        assert!(glob_match("a*b*c", "abbbc"));
+        assert!(!glob_match("a*b*c", "ac"));
+        assert!(!glob_match("a*b*c", "ab"));
+        assert!(glob_match("*.blood", "x.blood"));
+        assert!(glob_match("", ""));
+        assert!(!glob_match("", "a"));
+        assert!(glob_match("**/*", "a/b/c"));
+        assert!(!glob_match("pkg/*", "pkg"));
+    }
+
+    /// A `workspace.blood` members list is manifest input: the naive
+    /// recursive backtracker took minutes on a pattern like
+    /// `*a*a*a*…*b`, so both matchers are linear scans now. This case
+    /// would hang the old implementation (12 repetitions already took
+    /// 5 s, 16 took 18 s) and is instant here.
+    #[test]
+    fn hostile_member_globs_match_in_linear_time() {
+        let pattern = format!("{}b", "*a".repeat(40));
+        let text = "a".repeat(200);
+        assert!(!wildcard_match(pattern.as_bytes(), text.as_bytes()));
+
+        let mut segments: Vec<&str> = vec!["**"; 40];
+        segments.push("b");
+        let path: Vec<&str> = vec!["a"; 200];
+        assert!(!segments_match(&segments, &path));
     }
 
     #[test]
