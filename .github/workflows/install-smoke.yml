@@ -1,0 +1,57 @@
+# Verifies the published release's one-line installer on clean runners:
+# downloads the prebuilt binary (no cargo, no checkout build), then plans
+# a tiny Blood repository end-to-end.
+name: install-smoke
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  install:
+    name: install (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    steps:
+      - name: Install halyard from the published release
+        run: |
+          set -eu
+          curl -LsSf https://github.com/elcoosp/halyard/releases/latest/download/halyard-install.sh | sh
+      - name: Smoke-test the binary on a tiny Blood workspace
+        run: |
+          set -eu
+          halyard --version
+          work="$(mktemp -d)"
+          cd "$work"
+          git init -q
+          git config user.email ci@example.com
+          git config user.name ci
+          printf 'Package {\n    name: "demo"\n}\n' > package.blood
+          git add package.blood
+          git commit -qm "chore: scaffold the demo package"
+          git tag -a v0.1.0 -m "demo v0.1.0"
+          printf 'pub fn demo() -> u64 { 1 }\n' > demo.blood
+          git add demo.blood
+          git commit -qm "feat: add the demo"
+          halyard plan --format json > plan.json
+          python3 -c '
+          import json
+          plan = json.load(open("plan.json"))
+          assert plan["schema"] == "halyard-plan/v1", plan
+          rows = plan["releases"]
+          assert len(rows) == 1, rows
+          row = rows[0]
+          assert row["ecosystem"] == "blood", row
+          assert row["from"] == "0.1.0", row
+          assert row["to"] == "0.1.1", row
+          assert row["tag"] == "v0.1.1", row
+          print("plan ok:", row["package"], row["from"], "->", row["to"], row["tag"])
+          '
