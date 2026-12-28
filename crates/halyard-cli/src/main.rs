@@ -4055,7 +4055,7 @@ impl ActionSink {
     fn sink(&self) -> &dyn ActionWriter {
         self.real
             .as_ref()
-            .map_or_else(|| &self.preview as &dyn ActionWriter, |writer| writer)
+            .map_or(&self.preview as &dyn ActionWriter, |writer| writer)
     }
 
     /// Whether the run is inside a workflow step.
