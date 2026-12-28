@@ -25,6 +25,10 @@ jobs:
   build:
     name: build (${{ matrix.target }})
     runs-on: ${{ matrix.os }}
+    env:
+      # The workspace manifests carry the 0.0.0 placeholder; the release
+      # tag is the version of record (§12), so the binary stamps it.
+      HALYARD_RELEASE_VERSION: ${{ github.ref_name }}
     strategy:
       fail-fast: false
       matrix:

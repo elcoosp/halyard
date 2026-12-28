@@ -78,11 +78,17 @@ enum Color {
     Never,
 }
 
+/// The version `--version` reports: the release tag stamped at build
+/// time (`HALYARD_RELEASE_VERSION`, set by the release workflow), else
+/// the crate version — `0.0.0` for a plain workspace build (§12: the
+/// git tag is the version of record).
+const VERSION: &str = env!("HALYARD_VERSION");
+
 /// The halyard release automation CLI.
 #[derive(Parser, Debug)]
 #[command(
     name = "halyard",
-    version,
+    version = VERSION,
     about = "Polyglot release automation: plan, explain and ship releases from conventional commits",
     after_help = "Run `halyard plan` in any Cargo/pnpm repository — zero config required (§16.1)."
 )]
