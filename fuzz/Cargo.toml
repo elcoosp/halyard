@@ -15,6 +15,7 @@ members = []
 libfuzzer-sys = "0.4"
 halyard-conventional = { path = "../crates/halyard-conventional" }
 halyard-core = { path = "../crates/halyard-core" }
+halyard-eco-blood = { path = "../crates/halyard-eco-blood" }
 semver = "1"
 
 [[bin]]
@@ -34,6 +35,13 @@ bench = false
 [[bin]]
 name = "json_span"
 path = "fuzz_targets/json_span.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "blood_manifests"
+path = "fuzz_targets/blood_manifests.rs"
 test = false
 doc = false
 bench = false
