@@ -16,6 +16,7 @@ libfuzzer-sys = "0.4"
 halyard-conventional = { path = "../crates/halyard-conventional" }
 halyard-core = { path = "../crates/halyard-core" }
 halyard-eco-blood = { path = "../crates/halyard-eco-blood" }
+halyard-eco-npm = { path = "../crates/halyard-eco-npm" }
 semver = "1"
 
 [[bin]]

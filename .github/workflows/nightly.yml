@@ -82,7 +82,16 @@ jobs:
         with:
           components: miri
       - uses: Swatinem/rust-cache@v2
-      - run: cargo +nightly miri test -p halyard-cache
+      # The Miri suite (tests/miri.rs, `cfg(miri)`): the cache lifecycle,
+      # the record byte handling and the torn-tail skip under the full
+      # Miri checks. Isolation is off because the suite still creates a
+      # temp git dir with real `mkdir` calls; `fsync_directory` is a
+      # no-op under Miri (directory fsync is not modelled). The regular
+      # suite (tests/cache.rs, real mmap + fsync) runs on every CI OS in
+      # ci.yml.
+      - run: cargo +nightly miri test -p halyard-cache --test miri --features miri
+        env:
+          MIRIFLAGS: -Zmiri-disable-isolation
 
   corpus-replay-target:
     name: corpus manifest present
@@ -188,4 +197,10 @@ jobs:
       - uses: taiki-e/install-action@v2
         with:
           tool: cargo-mutants
-      - run: cargo mutants --in-place --no-shuffle -p halyard-core --timeout 120
+      # The whole crate did not fit the job's 90-minute budget (the
+      # step was cancelled by the job timeout): one shard a night,
+      # rotating by day of year, covers every mutant over a week.
+      - name: Mutate tonight's shard of halyard-core
+        run: |
+          shard=$(( 10#$(date +%j) % 8 + 1 ))
+          cargo mutants --in-place --no-shuffle -p halyard-core --timeout 120 --shard "$shard/8"

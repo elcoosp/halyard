@@ -8,8 +8,8 @@
 
 #![no_main]
 
-use libfuzzer_sys::fuzz_target;
 use halyard_eco_npm::json_span::{JsonDoc, JsonValue};
+use libfuzzer_sys::fuzz_target;
 
 fuzz_target!(|data: &[u8]| {
     if let Ok(mut doc) = JsonDoc::parse(data) {
@@ -19,6 +19,7 @@ fuzz_target!(|data: &[u8]| {
         // JSON and preserve every byte outside the patched inner span.
         let target = find_first_string(doc.root());
         if let Some(path) = target {
+            let path: Vec<&str> = path.iter().map(String::as_str).collect();
             if doc.set_string(&path, "0.0.0").is_ok() {
                 let out = doc.render();
                 if let Ok(re) = JsonDoc::parse(&out) {

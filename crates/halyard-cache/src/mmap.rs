@@ -203,7 +203,14 @@ pub fn unlock(file: &File) -> bool {
 /// `fsync` on an `O_DIRECTORY` fd (POSIX); no std surface exists. The fd
 /// is opened, synced and closed here; nothing escapes.
 pub fn fsync_directory(path: &Path) {
-    #[cfg(unix)]
+    // Miri models no directory fsync (`fsync` is only supported on
+    // file-backed descriptors): the entry durability is a real-OS
+    // concern, covered by the regular suite on every CI OS.
+    #[cfg(miri)]
+    {
+        let _ = path;
+    }
+    #[cfg(all(unix, not(miri)))]
     {
         use std::ffi::CString;
         use std::os::unix::ffi::OsStrExt as _;
