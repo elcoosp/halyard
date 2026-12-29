@@ -25,14 +25,54 @@
 //!   reverted merge): reported for visibility, never auto-tagged — the
 //!   reconciliation never tags downward.
 //!
-//! Packages without a manifest version (unpublishable, §6.3) have
-//! nothing to reconcile and are skipped. The output is sorted by package
-//! name, so neither discovery order nor tag scan order can drift it (I3).
+//! **Tag-only ecosystems** (Go, ADR-0057; Blood, ADR-0064) carry no
+//! manifest version at all — the plan's computed version *is* the
+//! version of record. Their rows come from the [`PlannedRelease`] list
+//! the caller passes (the plan's own releases): with no planned release
+//! the package owes nothing, and otherwise the row reconciles exactly
+//! like a manifest version, so a Blood/Go release is tagged by
+//! `halyard release` instead of by hand.
+//!
+//! Packages with neither a manifest version nor a planned release
+//! (unpublishable, §6.3) have nothing to reconcile and are skipped. The
+//! output is sorted by package name, so neither discovery order nor tag
+//! scan order can drift it (I3).
 
 use crate::BString;
 use crate::package::{Package, Workspace};
+use crate::plan::Plan;
 use crate::planner::{PlanConfig, effective_template};
 use semver::Version;
+
+/// The planned version of a version-less (tag-only) package — the plan
+/// owns the version (§12) while the manifest holds none, so the tag-phase
+/// reconciliation reads it from the plan ([`PlannedRelease::from_plan`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PlannedRelease {
+    /// Package name as planned.
+    pub package: String,
+    /// The version the plan releases (`PlanRelease::to`).
+    pub version: Version,
+}
+
+impl PlannedRelease {
+    /// The planned releases of `plan`, the shape [`reconcile_tags`]
+    /// consumes. A `to` row that does not parse as a version is skipped:
+    /// the planner never emits one, and a hand-edited plan must not be
+    /// able to make the tag phase panic.
+    #[must_use]
+    pub fn from_plan(plan: &Plan) -> Vec<Self> {
+        plan.releases
+            .iter()
+            .filter_map(|release| {
+                Version::parse(&release.to).ok().map(|version| Self {
+                    package: release.package.clone(),
+                    version,
+                })
+            })
+            .collect()
+    }
+}
 
 /// Where a package's manifest version stands relative to its tags
 /// (§11.1 step 2).
@@ -54,7 +94,8 @@ pub enum TagState {
 pub struct PackageTagState {
     /// Package name as discovered.
     pub package: String,
-    /// The version the manifest carries right now.
+    /// The version being reconciled: the version the manifest carries
+    /// right now, or the planned version for a tag-only package.
     pub manifest_version: Version,
     /// The tag the manifest version renders to (the tag the tag phase
     /// would create when the row is pending).
@@ -94,10 +135,15 @@ pub struct PendingRelease {
 /// disagree about a tag's name or a skipped package. The rows are
 /// sorted by package name; version-less packages are skipped.
 #[must_use]
-pub fn reconcile_tags(ws: &Workspace, tags: &[BString], cfg: &PlanConfig) -> Vec<PackageTagState> {
+pub fn reconcile_tags(
+    ws: &Workspace,
+    tags: &[BString],
+    cfg: &PlanConfig,
+    planned: &[PlannedRelease],
+) -> Vec<PackageTagState> {
     let mut rows: Vec<PackageTagState> = Vec::new();
     for pkg in ws.packages() {
-        let Some(state) = reconcile_package(pkg, ws, tags, cfg) else {
+        let Some(state) = reconcile_package(pkg, ws, tags, cfg, planned) else {
             continue;
         };
         rows.push(state);
@@ -110,8 +156,13 @@ pub fn reconcile_tags(ws: &Workspace, tags: &[BString], cfg: &PlanConfig) -> Vec
 /// ([`PendingRelease`]), deduplicated by rendered tag and sorted by tag
 /// name — the deterministic order the tag phase creates releases in.
 #[must_use]
-pub fn pending_releases(ws: &Workspace, tags: &[BString], cfg: &PlanConfig) -> Vec<PendingRelease> {
-    let mut pending: Vec<PendingRelease> = reconcile_tags(ws, tags, cfg)
+pub fn pending_releases(
+    ws: &Workspace,
+    tags: &[BString],
+    cfg: &PlanConfig,
+    planned: &[PlannedRelease],
+) -> Vec<PendingRelease> {
+    let mut pending: Vec<PendingRelease> = reconcile_tags(ws, tags, cfg, planned)
         .into_iter()
         .filter(|row| row.state == TagState::Pending)
         .map(|row| PendingRelease {
@@ -127,17 +178,25 @@ pub fn pending_releases(ws: &Workspace, tags: &[BString], cfg: &PlanConfig) -> V
 
 /// Classifies one package (the per-package step of §11.1 step 2: render
 /// the manifest tag, take the highest version any matching tag carries,
-/// compare). `None` = the package has no manifest version (§6.3) or the
-/// config excludes it from releases (`release = false`, the planner's
-/// skip set).
+/// compare). `None` = the package has neither a manifest version nor a
+/// planned release (§6.3) or the config excludes it from releases
+/// (`release = false`, the planner's skip set).
 fn reconcile_package(
     pkg: &Package,
     ws: &Workspace,
     tags: &[BString],
     cfg: &PlanConfig,
+    planned: &[PlannedRelease],
 ) -> Option<PackageTagState> {
-    let manifest_version = pkg.version.clone()?;
     let name = ws.interner().get(pkg.name).unwrap_or_default();
+    let manifest_version = match pkg.version.clone() {
+        Some(version) => version,
+        // A tag-only package (Go, Blood): the plan owns the version.
+        None => planned
+            .iter()
+            .find(|row| row.package == name)
+            .map(|row| row.version.clone())?,
+    };
     if cfg.release_disabled.contains(name) {
         return None;
     }
@@ -231,7 +290,7 @@ mod tests {
         let mut ws = Workspace::new();
         push_pkg(&mut ws, "solo", "0.1.0", "v{version}");
         let tags = vec![BString::from("v0.1.0+build")];
-        let row = reconcile_tags(&ws, &tags, &PlanConfig::default_values())
+        let row = reconcile_tags(&ws, &tags, &PlanConfig::default_values(), &[])
             .into_iter()
             .next()
             .expect("one row");
@@ -246,7 +305,7 @@ mod tests {
         let mut ws = Workspace::new();
         push_pkg(&mut ws, "solo", "0.1.0", "v{version}");
         let tags = vec![BString::from(&[0xff, 0xfe][..])];
-        let row = reconcile_tags(&ws, &tags, &PlanConfig::default_values())
+        let row = reconcile_tags(&ws, &tags, &PlanConfig::default_values(), &[])
             .into_iter()
             .next()
             .expect("one row");

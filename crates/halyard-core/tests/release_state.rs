@@ -8,7 +8,7 @@ use halyard_core::package::{
     Ecosystem, GroupId, Package, PathFilter, RelPath, TagTemplate, VersionSource, Workspace,
 };
 use halyard_core::planner::PlanConfig;
-use halyard_core::release_state::{TagState, pending_releases, reconcile_tags};
+use halyard_core::release_state::{PlannedRelease, TagState, pending_releases, reconcile_tags};
 use halyard_core::{BString, PkgId};
 use semver::Version;
 
@@ -52,13 +52,13 @@ fn initial_repo_with_no_tags_is_pending() {
         Ecosystem::Cargo,
     );
     let cfg = PlanConfig::default_values();
-    let states = reconcile_tags(&ws, &tags(&[]), &cfg);
+    let states = reconcile_tags(&ws, &tags(&[]), &cfg, &[]);
     assert_eq!(states.len(), 1);
     let first = states.first().expect("one row");
     assert_eq!(first.package, "solo");
     assert_eq!(first.tag, "v0.1.0");
     assert_eq!(first.state, TagState::Pending);
-    let pending = pending_releases(&ws, &tags(&[]), &cfg);
+    let pending = pending_releases(&ws, &tags(&[]), &cfg, &[]);
     assert_eq!(pending.len(), 1);
     let release = pending.first().expect("one pending");
     assert_eq!(release.tag, "v0.1.0");
@@ -76,14 +76,17 @@ fn manifest_version_equal_to_latest_tag_is_tagged() {
         Ecosystem::Cargo,
     );
     let cfg = PlanConfig::default_values();
-    let states = reconcile_tags(&ws, &tags(&["v0.1.0"]), &cfg);
+    let states = reconcile_tags(&ws, &tags(&["v0.1.0"]), &cfg, &[]);
     let first = states.first().expect("one row");
     assert_eq!(first.state, TagState::Tagged);
     assert_eq!(
         first.latest_version.as_ref().map(ToString::to_string),
         Some("0.1.0".to_owned())
     );
-    assert_eq!(pending_releases(&ws, &tags(&["v0.1.0"]), &cfg), Vec::new());
+    assert_eq!(
+        pending_releases(&ws, &tags(&["v0.1.0"]), &cfg, &[]),
+        Vec::new()
+    );
 }
 
 #[test]
@@ -99,11 +102,11 @@ fn manifest_ahead_of_latest_tag_is_pending() {
         Ecosystem::Cargo,
     );
     let cfg = PlanConfig::default_values();
-    let states = reconcile_tags(&ws, &tags(&["v0.1.0", "v0.0.9"]), &cfg);
+    let states = reconcile_tags(&ws, &tags(&["v0.1.0", "v0.0.9"]), &cfg, &[]);
     let first = states.first().expect("one row");
     assert_eq!(first.state, TagState::Pending);
     assert_eq!(first.tag, "v0.1.1");
-    let pending = pending_releases(&ws, &tags(&["v0.1.0", "v0.0.9"]), &cfg);
+    let pending = pending_releases(&ws, &tags(&["v0.1.0", "v0.0.9"]), &cfg, &[]);
     assert_eq!(
         pending.iter().map(|p| p.tag.as_str()).collect::<Vec<_>>(),
         vec!["v0.1.1"]
@@ -123,7 +126,7 @@ fn manifest_behind_latest_tag_is_behind_and_never_pending() {
         Ecosystem::Cargo,
     );
     let cfg = PlanConfig::default_values();
-    let states = reconcile_tags(&ws, &tags(&["v0.2.0", "v0.1.0"]), &cfg);
+    let states = reconcile_tags(&ws, &tags(&["v0.2.0", "v0.1.0"]), &cfg, &[]);
     let first = states.first().expect("one row");
     assert_eq!(first.state, TagState::Behind);
     assert_eq!(
@@ -131,7 +134,7 @@ fn manifest_behind_latest_tag_is_behind_and_never_pending() {
         Some("0.2.0".to_owned())
     );
     assert_eq!(
-        pending_releases(&ws, &tags(&["v0.2.0", "v0.1.0"]), &cfg),
+        pending_releases(&ws, &tags(&["v0.2.0", "v0.1.0"]), &cfg, &[]),
         Vec::new()
     );
 }
@@ -157,7 +160,12 @@ fn unrelated_tags_do_not_interfere() {
         Ecosystem::Cargo,
     );
     let cfg = PlanConfig::default_values();
-    let states = reconcile_tags(&ws, &tags(&["v1.0.0", "other-v9.9.9", "core-v0.4.1"]), &cfg);
+    let states = reconcile_tags(
+        &ws,
+        &tags(&["v1.0.0", "other-v9.9.9", "core-v0.4.1"]),
+        &cfg,
+        &[],
+    );
     let core = states
         .iter()
         .find(|s| s.package == "core")
@@ -189,11 +197,11 @@ fn config_tag_style_override_flows_through() {
     );
     let mut cfg = PlanConfig::default_values();
     cfg.tag_template = Some(TagTemplate::parse("@scope/app@{version}").expect("valid"));
-    let states = reconcile_tags(&ws, &tags(&["@scope/app@1.2.2"]), &cfg);
+    let states = reconcile_tags(&ws, &tags(&["@scope/app@1.2.2"]), &cfg, &[]);
     let first = states.first().expect("one row");
     assert_eq!(first.state, TagState::Pending);
     assert_eq!(first.tag, "@scope/app@1.2.3");
-    let pending = pending_releases(&ws, &tags(&["@scope/app@1.2.2"]), &cfg);
+    let pending = pending_releases(&ws, &tags(&["@scope/app@1.2.2"]), &cfg, &[]);
     assert_eq!(
         pending.first().expect("one pending").tag,
         "@scope/app@1.2.3"
@@ -214,7 +222,7 @@ fn packages_without_a_version_are_skipped() {
         Ecosystem::Cargo,
     );
     let cfg = PlanConfig::default_values();
-    let states = reconcile_tags(&ws, &tags(&[]), &cfg);
+    let states = reconcile_tags(&ws, &tags(&[]), &cfg, &[]);
     assert_eq!(states.len(), 1, "the version-less package is skipped");
     assert_eq!(states.first().expect("one row").package, "versioned");
 }
@@ -240,14 +248,14 @@ fn release_disabled_packages_are_skipped() {
     );
     let mut cfg = PlanConfig::default_values();
     cfg.release_disabled.insert("internal-tool".to_owned());
-    let states = reconcile_tags(&ws, &tags(&[]), &cfg);
+    let states = reconcile_tags(&ws, &tags(&[]), &cfg, &[]);
     let names: Vec<&str> = states.iter().map(|s| s.package.as_str()).collect();
     assert_eq!(
         names,
         vec!["lib"],
         "the release-disabled package is skipped"
     );
-    let pending = pending_releases(&ws, &tags(&[]), &cfg);
+    let pending = pending_releases(&ws, &tags(&[]), &cfg, &[]);
     assert_eq!(
         pending.iter().map(|p| p.tag.as_str()).collect::<Vec<_>>(),
         vec!["lib-v0.2.0"],
@@ -275,7 +283,7 @@ fn output_is_sorted_by_package_name() {
         Ecosystem::Cargo,
     );
     let cfg = PlanConfig::default_values();
-    let states = reconcile_tags(&ws, &tags(&[]), &cfg);
+    let states = reconcile_tags(&ws, &tags(&[]), &cfg, &[]);
     let names: Vec<&str> = states.iter().map(|s| s.package.as_str()).collect();
     assert_eq!(names, vec!["alpha", "zeta"]);
 }
@@ -289,7 +297,7 @@ fn identical_rendered_tags_are_deduped() {
     push_pkg(&mut ws, "a", Some("1.0.0"), "v{version}", Ecosystem::Cargo);
     push_pkg(&mut ws, "b", Some("1.0.0"), "v{version}", Ecosystem::Cargo);
     let cfg = PlanConfig::default_values();
-    let pending = pending_releases(&ws, &tags(&[]), &cfg);
+    let pending = pending_releases(&ws, &tags(&[]), &cfg, &[]);
     assert_eq!(pending.len(), 1, "one tag, one release");
     let release = pending.first().expect("one pending");
     assert_eq!(release.tag, "v1.0.0");
@@ -316,7 +324,7 @@ fn tagged_and_pending_packages_coexist() {
     );
     let cfg = PlanConfig::default_values();
     let all_tags = tags(&["core-v0.4.1", "core-v0.4.0"]);
-    let states = reconcile_tags(&ws, &all_tags, &cfg);
+    let states = reconcile_tags(&ws, &all_tags, &cfg, &[]);
     let names: Vec<&str> = states.iter().map(|s| s.package.as_str()).collect();
     assert_eq!(names, vec!["cli", "core"]);
     let by_name: std::collections::BTreeMap<&str, &TagState> = states
@@ -325,9 +333,132 @@ fn tagged_and_pending_packages_coexist() {
         .collect();
     assert!(matches!(by_name.get("cli"), Some(TagState::Pending)));
     assert!(matches!(by_name.get("core"), Some(TagState::Tagged)));
-    let pending = pending_releases(&ws, &all_tags, &cfg);
+    let pending = pending_releases(&ws, &all_tags, &cfg, &[]);
     assert_eq!(
         pending.iter().map(|p| p.tag.as_str()).collect::<Vec<_>>(),
         vec!["cli-v1.0.0"]
+    );
+}
+
+#[test]
+fn tag_only_packages_reconcile_from_the_planned_release() {
+    // Blood (ADR-0064) and Go (ADR-0057) carry no manifest version: the
+    // plan's version is the version of record, so `halyard release` owes
+    // the tag the plan computed instead of nothing.
+    let mut ws = Workspace::new();
+    push_pkg(&mut ws, "clot", None, "v{version}", Ecosystem::Blood);
+    let cfg = PlanConfig::default_values();
+    let planned = vec![PlannedRelease {
+        package: "clot".to_owned(),
+        version: Version::new(0, 2, 0),
+    }];
+    let states = reconcile_tags(&ws, &tags(&["v0.1.0"]), &cfg, &planned);
+    let row = states.first().expect("one row");
+    assert_eq!(row.package, "clot");
+    assert_eq!(row.state, TagState::Pending);
+    assert_eq!(row.tag, "v0.2.0");
+    assert_eq!(row.manifest_version, Version::new(0, 2, 0));
+    assert_eq!(row.latest_tag.as_deref(), Some("v0.1.0"));
+    let pending = pending_releases(&ws, &tags(&["v0.1.0"]), &cfg, &planned);
+    assert_eq!(
+        pending.iter().map(|p| p.tag.as_str()).collect::<Vec<_>>(),
+        vec!["v0.2.0"]
+    );
+    assert_eq!(
+        pending.first().map(|p| p.version.clone()),
+        Some(Version::new(0, 2, 0))
+    );
+}
+
+#[test]
+fn a_tag_only_package_without_a_planned_release_owes_nothing() {
+    let mut ws = Workspace::new();
+    push_pkg(&mut ws, "clot", None, "v{version}", Ecosystem::Blood);
+    let cfg = PlanConfig::default_values();
+    assert_eq!(
+        reconcile_tags(&ws, &tags(&["v0.1.0"]), &cfg, &[]),
+        Vec::new()
+    );
+    assert_eq!(
+        pending_releases(&ws, &tags(&["v0.1.0"]), &cfg, &[]),
+        Vec::new()
+    );
+}
+
+#[test]
+fn a_tag_only_package_whose_planned_tag_landed_is_tagged() {
+    // The re-run after the tag exists owes nothing (I1); a planned
+    // version below the latest tag is reported as Behind, never tagged
+    // downward.
+    let mut ws = Workspace::new();
+    push_pkg(&mut ws, "clot", None, "v{version}", Ecosystem::Blood);
+    let cfg = PlanConfig::default_values();
+    let planned = vec![PlannedRelease {
+        package: "clot".to_owned(),
+        version: Version::new(0, 2, 0),
+    }];
+    let states = reconcile_tags(&ws, &tags(&["v0.2.0"]), &cfg, &planned);
+    assert_eq!(
+        states.first().map(|row| row.state.clone()),
+        Some(TagState::Tagged)
+    );
+    assert_eq!(
+        pending_releases(&ws, &tags(&["v0.2.0"]), &cfg, &planned),
+        Vec::new()
+    );
+
+    let behind = reconcile_tags(&ws, &tags(&["v0.3.0"]), &cfg, &planned);
+    assert_eq!(
+        behind.first().map(|row| row.state.clone()),
+        Some(TagState::Behind)
+    );
+    assert_eq!(
+        pending_releases(&ws, &tags(&["v0.3.0"]), &cfg, &planned),
+        Vec::new()
+    );
+}
+
+#[test]
+fn planned_releases_come_from_the_plan_rows() {
+    let plan = halyard_core::Plan {
+        schema: halyard_core::PLAN_SCHEMA_V1.to_owned(),
+        base_branch: "main".to_owned(),
+        head: "0".repeat(40),
+        plan_hash: "blake3:test".to_owned(),
+        releases: vec![
+            halyard_core::PlanRelease {
+                package: "clot".to_owned(),
+                ecosystem: "blood".to_owned(),
+                from: "0.1.0".to_owned(),
+                to: "0.2.0".to_owned(),
+                bump: halyard_core::Bump::Minor,
+                tag: "v0.2.0".to_owned(),
+                reasons: Vec::new(),
+                changelog: None,
+                publish: None,
+            },
+            halyard_core::PlanRelease {
+                package: "odd".to_owned(),
+                ecosystem: "blood".to_owned(),
+                from: "0.1.0".to_owned(),
+                to: "not-a-version".to_owned(),
+                bump: halyard_core::Bump::Patch,
+                tag: "v?".to_owned(),
+                reasons: Vec::new(),
+                changelog: None,
+                publish: None,
+            },
+        ],
+        edits: Vec::new(),
+        order: vec!["clot".to_owned()],
+        skipped: Vec::new(),
+    };
+    let planned = PlannedRelease::from_plan(&plan);
+    assert_eq!(
+        planned,
+        vec![PlannedRelease {
+            package: "clot".to_owned(),
+            version: Version::new(0, 2, 0),
+        }]
     );
 }

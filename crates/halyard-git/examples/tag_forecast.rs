@@ -91,7 +91,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let tag_names: Vec<halyard_core::BString> =
         history.tags().iter().map(|tag| tag.name.clone()).collect();
     let cfg = PlanConfig::default_values();
-    let rows = reconcile_tags(&ws, &tag_names, &cfg);
+    let rows = reconcile_tags(&ws, &tag_names, &cfg, &[]);
     println!("reconciliation:");
     for row in &rows {
         println!(
@@ -99,7 +99,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             row.package, row.state, row.manifest_version
         );
     }
-    let pending = pending_releases(&ws, &tag_names, &cfg);
+    let pending = pending_releases(&ws, &tag_names, &cfg, &[]);
     let head_oid = halyard_core::Oid::from_hex(head.as_bytes())
         .ok_or_else(|| "fixture produced a non-hex oid".to_owned())?;
     let directives = directives_for_pending(&pending, &head_oid);

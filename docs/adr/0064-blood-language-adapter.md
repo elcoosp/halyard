@@ -147,11 +147,17 @@ contract, ADR-0055, is untouched); no new error code is needed.
   and no native refresh is wired; `workspace.blood` `grants`/`batches`
   and `package.blood` capabilities are consumed unmodeled (they never
   affect versioning); the `toolchain` pin is parsed and validated but
-  no toolchain-version planning exists; the §11.1 tag phase's
-  manifest-vs-tag reconciliation is manifest-version-based (the Go
-  cell's existing tag-only shape), so a tag-only Blood row's tag
-  precondition is reported as nothing owed — the plan and the tag
-  template are the contract, not the reconciliation.
+  no toolchain-version planning exists.
+- **Amended 2026-12-29 — the tag phase reconciles tag-only rows.**
+  The §11.1 step-2 reconciliation now takes the plan's own release rows
+  for version-less packages (`halyard_core::release_state::PlannedRelease`,
+  built from `Plan::releases`), so a tag-only package (Blood here, and
+  the Go cell with it) is classified exactly like a manifest-versioned
+  one: the planned version ahead of the latest matching tag is
+  `pending`, `halyard release` creates the `v{version}` tag, and a
+  re-run after the tag landed is `tagged` (I1). A package with neither a
+  manifest version nor a planned release still owes nothing. The plan's
+  version is now the tag phase's input, not just the contract.
 
 ## Alternatives considered
 

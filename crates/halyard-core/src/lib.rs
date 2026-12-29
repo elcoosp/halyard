@@ -97,7 +97,7 @@ pub use plan::{
 pub use planner::{CascadeMode, GroupMode, MaintenanceLine, PlanConfig, PlanError, Snapshot, plan};
 pub use reason::{CascadeWhy, Oid, Reason, ReasonChain, VersionResolution};
 pub use release_state::{
-    PackageTagState, PendingRelease, TagState, pending_releases, reconcile_tags,
+    PackageTagState, PendingRelease, PlannedRelease, TagState, pending_releases, reconcile_tags,
 };
 pub use rewrite::{
     RewriteOutcome, UnchangedReason, UnrewritableReason, UpperBoundPolicy, VersionError,

@@ -859,15 +859,18 @@ fn cmd_plan(
 }
 
 /// The §11.1 step-2 reconciliation shared by the `pr` and `release`
-/// forecasts: the manifest versions and the enumerated tags are the only
-/// inputs — the same pure decision ([`halyard_core::release_state`]) the
-/// live run makes, resolved through the planner's own template rule and
-/// skip set, so the forecast can never disagree with the plan (I3).
-/// Returns the full state rows (Tagged/Pending/Behind — the report) and
-/// the deduplicated pending queue (the tag phase's input).
+/// forecasts: the manifest versions, the enumerated tags and — for
+/// tag-only packages that carry no manifest version (Go, Blood) — the
+/// plan's own releases are the only inputs — the same pure decision
+/// ([`halyard_core::release_state`]) the live run makes, resolved
+/// through the planner's own template rule and skip set, so the forecast
+/// can never disagree with the plan (I3). Returns the full state rows
+/// (Tagged/Pending/Behind — the report) and the deduplicated pending
+/// queue (the tag phase's input).
 fn reconcile_snapshot(
     context: &Context,
     plan_config: &PlanConfig,
+    plan: &halyard_core::Plan,
     profiler: &mut Profiler,
 ) -> (
     Vec<halyard_core::PackageTagState>,
@@ -879,11 +882,13 @@ fn reconcile_snapshot(
         .iter()
         .map(|tag| tag.name.clone())
         .collect();
+    let planned = halyard_core::PlannedRelease::from_plan(plan);
     let states = profiler.span("reconcile", || {
         halyard_core::release_state::reconcile_tags(
             &context.discovery.workspace,
             &tag_names,
             plan_config,
+            &planned,
         )
     });
     let pending = profiler.span("reconcile-pending", || {
@@ -891,6 +896,7 @@ fn reconcile_snapshot(
             &context.discovery.workspace,
             &tag_names,
             plan_config,
+            &planned,
         )
     });
     (states, pending)
@@ -986,7 +992,7 @@ fn run_pr_pass(cli: &Cli, profiler: &mut Profiler, dry: bool) -> Result<PrPassOu
     let context = context(cli, profiler)?;
     let plan = plan_from_context(&context, profiler)?;
     let plan_config: PlanConfig = context.config.plan_config();
-    let (states, pending) = reconcile_snapshot(&context, &plan_config, profiler);
+    let (states, pending) = reconcile_snapshot(&context, &plan_config, &plan, profiler);
     // §11.2: the release branch is `halyard/release/<base>`. The plan's
     // `base_branch` stays `HEAD` until the live shell resolves the
     // remote HEAD (planner.rs) — the forecast names exactly what a live
@@ -2475,7 +2481,7 @@ fn run_release_pass(
     let context = context(cli, profiler)?;
     let plan = plan_from_context(&context, profiler)?;
     let plan_config: PlanConfig = context.config.plan_config();
-    let (states, pending) = reconcile_snapshot(&context, &plan_config, profiler);
+    let (states, pending) = reconcile_snapshot(&context, &plan_config, &plan, profiler);
     let Some(head) = context.history.head_oid() else {
         return Err(CliError::new(
             "E-GIT-HEAD",
@@ -2564,7 +2570,7 @@ fn run_auto_pass(
     let context = context(cli, profiler)?;
     let plan = plan_from_context(&context, profiler)?;
     let plan_config: PlanConfig = context.config.plan_config();
-    let (states, pending) = reconcile_snapshot(&context, &plan_config, profiler);
+    let (states, pending) = reconcile_snapshot(&context, &plan_config, &plan, profiler);
     // The §11.1 step-2 git effects, always first. A repo without
     // commits refuses before any effect (the release executor's rule —
     // the reconciliation cannot snapshot a HEAD that does not exist).
