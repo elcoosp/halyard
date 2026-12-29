@@ -79,10 +79,10 @@ fn bench_reconcile(c: &mut Criterion) {
         let tag_table = tags(&ws, per_package);
         let cfg = PlanConfig::default_values();
         group.bench_function(format!("reconcile_{packages}x{per_package}"), |biter| {
-            biter.iter(|| reconcile_tags(black_box(&ws), black_box(&tag_table), &cfg));
+            biter.iter(|| reconcile_tags(black_box(&ws), black_box(&tag_table), &cfg, &[]));
         });
         group.bench_function(format!("pending_{packages}x{per_package}"), |biter| {
-            biter.iter(|| pending_releases(black_box(&ws), black_box(&tag_table), &cfg));
+            biter.iter(|| pending_releases(black_box(&ws), black_box(&tag_table), &cfg, &[]));
         });
     }
     group.finish();

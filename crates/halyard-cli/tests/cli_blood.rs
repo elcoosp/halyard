@@ -219,3 +219,42 @@ fn a_malformed_blood_manifest_fails_closed() -> Result<(), BoxError> {
     );
     Ok(())
 }
+
+#[test]
+fn a_blood_workspace_release_dry_owes_the_planned_tag() -> Result<(), BoxError> {
+    // ADR-0064: a Blood package carries no manifest version, so the tag
+    // phase reads the plan's version — `halyard release` tags a Blood
+    // repository instead of leaving it to a hand-run `git tag`.
+    let fx = build_blood_workspace("release-dry")?;
+    let (out, text) = halyard(fx.root(), &["release", "--dry", "--format", "json"])?;
+    assert!(out.status.success(), "the forecast exits 0: {text}");
+    assert!(
+        text.contains("\"tag\": \"v0.4.1\""),
+        "the owed Blood tag is named: {text}"
+    );
+    assert!(
+        text.contains("would_create"),
+        "the outcome is a forecast: {text}"
+    );
+    assert!(
+        text.contains("\"created\": 1"),
+        "one directive for the shared workspace tag: {text}"
+    );
+    assert!(text.contains("\"already_tagged\": 0"), "{text}");
+    assert!(text.contains("\"failed\": 0"), "{text}");
+    Ok(())
+}
+
+#[test]
+fn a_blood_workspace_release_dry_owes_nothing_once_tagged() -> Result<(), BoxError> {
+    let mut fx = build_blood_workspace("release-dry-tagged")?;
+    fx.tag_annotated("v0.4.1", "blood v0.4.1")?;
+    let (out, text) = halyard(fx.root(), &["release", "--dry", "--format", "json"])?;
+    assert!(out.status.success(), "the forecast exits 0: {text}");
+    assert!(
+        text.contains("\"created\": 0"),
+        "the tag landed, nothing is owed (I1): {text}"
+    );
+    assert!(text.contains("\"failed\": 0"), "{text}");
+    Ok(())
+}

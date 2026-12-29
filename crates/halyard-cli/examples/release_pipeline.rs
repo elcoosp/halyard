@@ -108,11 +108,11 @@ fn main() -> Result<(), Box<dyn Error>> {
 
     // 3. The reconciliation (§11.1 step 2, the pure decision).
     let cfg = PlanConfig::default_values();
-    let rows = reconcile_tags(&discovery.workspace, &tag_names, &cfg);
+    let rows = reconcile_tags(&discovery.workspace, &tag_names, &cfg, &[]);
     for row in &rows {
         println!("reconcile: {} {:?}", row.package, row.state);
     }
-    let pending = pending_releases(&discovery.workspace, &tag_names, &cfg);
+    let pending = pending_releases(&discovery.workspace, &tag_names, &cfg, &[]);
     let head = history.head_oid().ok_or("fixture without HEAD")?;
 
     // 4. The tag-target precision rule: where each tag lands — the

@@ -51,7 +51,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let cfg = PlanConfig::default_values();
 
     println!("manifest-vs-tags reconciliation (§11.1 step 2):");
-    for state in reconcile_tags(&ws, &tags, &cfg) {
+    for state in reconcile_tags(&ws, &tags, &cfg, &[]) {
         let latest = state
             .latest_version
             .as_ref()
@@ -62,7 +62,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         );
     }
     println!("\ntag-phase queue (what the forge machine owes):");
-    for release in pending_releases(&ws, &tags, &cfg) {
+    for release in pending_releases(&ws, &tags, &cfg, &[]) {
         println!(
             "  create release {} ({} {})",
             release.tag, release.package, release.version

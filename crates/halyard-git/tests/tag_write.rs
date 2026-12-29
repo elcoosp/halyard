@@ -377,7 +377,7 @@ fn directives_for_pending_target_head() -> Result<(), BoxError> {
     let ws = ws_with("app", "0.1.0", "v{version}")?;
     let head = Oid::from_hex(b"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa").ok_or("static hex")?;
     let pending =
-        halyard_core::release_state::pending_releases(&ws, &[], &PlanConfig::default_values());
+        halyard_core::release_state::pending_releases(&ws, &[], &PlanConfig::default_values(), &[]);
     assert_eq!(pending.len(), 1, "untagged manifest version is pending");
     let directives = directives_for_pending(&pending, &head);
     let directive = directives
@@ -414,7 +414,7 @@ fn tag_phase_over_real_repo_is_idempotent_end_to_end() -> Result<(), BoxError> {
     let head_core = Oid::from_hex(head.to_string().as_bytes()).ok_or("fixture oids are hex")?;
 
     // First pass: the manifest version is pending, the phase creates it.
-    let pending = halyard_core::release_state::pending_releases(&ws, &tag_names(&repo), &cfg);
+    let pending = halyard_core::release_state::pending_releases(&ws, &tag_names(&repo), &cfg, &[]);
     assert_eq!(pending.len(), 1);
     let directives = directives_for_pending(&pending, &head_core);
     let report = run_tag_phase(&writer, &directives);
@@ -423,7 +423,8 @@ fn tag_phase_over_real_repo_is_idempotent_end_to_end() -> Result<(), BoxError> {
 
     // Second pass: the reconciliation is empty (the tag now carries the
     // manifest version, I1) — the tag phase owes nothing.
-    let pending_after = halyard_core::release_state::pending_releases(&ws, &tag_names(&repo), &cfg);
+    let pending_after =
+        halyard_core::release_state::pending_releases(&ws, &tag_names(&repo), &cfg, &[]);
     assert!(pending_after.is_empty(), "reconciliation must go quiet");
 
     // A stale directive set replayed over the tagged repo is a no-op.

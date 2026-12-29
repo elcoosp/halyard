@@ -97,7 +97,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let cfg = PlanConfig::default_values();
 
     // Pass 1: reconcile → pending → directives → create.
-    let rows = reconcile_tags(&ws, &tag_names, &cfg);
+    let rows = reconcile_tags(&ws, &tag_names, &cfg, &[]);
     println!("reconciliation:");
     for row in &rows {
         println!(
@@ -105,7 +105,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             row.package, row.state, row.manifest_version
         );
     }
-    let pending = pending_releases(&ws, &tag_names, &cfg);
+    let pending = pending_releases(&ws, &tag_names, &cfg, &[]);
     let directives = directives_for_pending(&pending, &head_oid);
     let tagger = TaggerIdentity::new("halyard", "release@halyard.test", 1_700_000_000);
     let writer = GixTagWriter::open(fx.root(), tagger)?;
@@ -129,7 +129,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let history = GitHistory::build_with_options(fx.root(), &ws, GitHistoryOptions::default())?;
     let tag_names: Vec<halyard_core::BString> =
         history.tags().iter().map(|tag| tag.name.clone()).collect();
-    let pending_after = pending_releases(&ws, &tag_names, &cfg);
+    let pending_after = pending_releases(&ws, &tag_names, &cfg, &[]);
     println!("pass 2 pending: {} release(s)", pending_after.len());
     let replay = run_tag_phase(&writer, &directives);
     println!(
