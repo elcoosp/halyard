@@ -49,10 +49,13 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       # Time-boxed per-target run; full-duration runs happen on the weekly
       # extended schedule (§15.1).
-      - run: cargo fuzz build --all-features
+      # The target is spelled out: the runner's cargo-fuzz binary is the
+      # static musl build, and a musl target cannot link the sanitizer
+      # runtime (`sanitizer is incompatible with statically linked libc`).
+      - run: cargo fuzz build --all-features --target x86_64-unknown-linux-gnu
       - run: |
           for target in $(cargo fuzz list); do
-            cargo fuzz run "$target" -- -max_total_time=300
+            cargo fuzz run "$target" --target x86_64-unknown-linux-gnu -- -max_total_time=300
           done
 
   miri-target:
@@ -148,7 +151,11 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-      - run: cargo run -p xtask -- corpus fetch --shallow
+      # `--full` checks out the pinned SHA exactly; `--shallow` is the
+      # drift detector (HEAD must equal the pin) and belongs to the
+      # corpus-replay smoke, not here — upstreams move daily and the
+      # differential needs the pinned bytes, not today's HEAD.
+      - run: cargo run -p xtask -- corpus fetch --full
       # As-built: the differential suites are cargo test targets (the
       # `differential` xtask subcommand was never wired); tests skip
       # honestly when the ground-truth binary is absent.
