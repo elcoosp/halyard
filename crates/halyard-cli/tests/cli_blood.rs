@@ -258,3 +258,56 @@ fn a_blood_workspace_release_dry_owes_nothing_once_tagged() -> Result<(), BoxErr
     assert!(text.contains("\"failed\": 0"), "{text}");
     Ok(())
 }
+
+/// A bare `origin` wired into the fixture (the §11.2 push target).
+fn with_origin(fx: &GitFixture, label: &str) -> Result<std::path::PathBuf, BoxError> {
+    let origin = fx.root().join(format!("{label}-origin.git"));
+    fx.run_git(&["init", "--bare", origin.to_string_lossy().as_ref()])?;
+    fx.run_git(&["remote", "add", "origin", origin.to_string_lossy().as_ref()])?;
+    Ok(origin)
+}
+
+#[test]
+fn a_blood_workspace_live_release_creates_and_pushes_the_shared_tag() -> Result<(), BoxError> {
+    // ADR-0064 + the amended tag phase: the live run creates the
+    // workspace's one `v{version}` tag from the plan's version and pushes
+    // it to `origin` — the whole point of the reconciliation change.
+    let fx = build_blood_workspace("release-live")?;
+    with_origin(&fx, "release-live")?;
+    let identity = std::env::temp_dir().join(format!(
+        "halyard-cli-blood-{}-live-gitconfig",
+        std::process::id()
+    ));
+    std::fs::write(
+        &identity,
+        "[user]\n\tname = halyard fixture\n\temail = fixture@example.invalid\n",
+    )?;
+    let out = Command::new(env!("CARGO_BIN_EXE_halyard"))
+        .args(["release", "--format", "json"])
+        .current_dir(fx.root())
+        .env("NO_COLOR", "1")
+        .env("GIT_CONFIG_GLOBAL", identity.as_path())
+        .output()?;
+    let text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(out.status.success(), "the live release succeeds: {text}");
+    let value: serde_json::Value = serde_json::from_str(text.trim())?;
+    assert_eq!(
+        value.get("mode").and_then(serde_json::Value::as_str),
+        Some("live")
+    );
+    assert_eq!(
+        value.get("created").and_then(serde_json::Value::as_i64),
+        Some(1),
+        "one tag for the shared workspace version: {text}"
+    );
+    let remote = fx.run_git(&["ls-remote", "--tags", "origin"])?;
+    assert!(
+        remote.contains("refs/tags/v0.4.1"),
+        "the Blood tag reached the remote: {remote}"
+    );
+    Ok(())
+}
