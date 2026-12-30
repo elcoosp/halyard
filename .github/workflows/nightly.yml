@@ -213,4 +213,4 @@ jobs:
       - name: Mutate tonight's shard of halyard-core
         run: |
           shard=$(( 10#$(date +%j) % 8 + 1 ))
-          cargo mutants --in-place --no-shuffle -p halyard-core --timeout 120 --shard "$shard/8"
+          cargo mutants --in-place --no-shuffle -p halyard-core --features ci-bundle --timeout 120 --shard "$shard/8"

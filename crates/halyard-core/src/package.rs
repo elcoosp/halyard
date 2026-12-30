@@ -797,6 +797,39 @@ mod tests {
     use super::*;
 
     #[test]
+    fn render_expands_every_supported_placeholder() {
+        let tpl =
+            TagTemplate::parse("{name}-{major}.{minor}.{patch}-{ecosystem}-{version}").unwrap();
+        let v = Version::parse("1.2.3").unwrap();
+        assert_eq!(tpl.render("core", &v, "cargo"), "core-1.2.3-cargo-1.2.3");
+        assert!(
+            TagTemplate::parse("{major}{minor}{patch}").is_err(),
+            "a template without {{version}} is refused"
+        );
+    }
+
+    #[test]
+    fn group_id_reports_its_index() {
+        assert_eq!(GroupId::new(0).to_u32(), 0);
+        assert_eq!(GroupId::new(3).to_u32(), 3);
+        assert_eq!(GroupId::new(u32::MAX).to_u32(), u32::MAX);
+    }
+
+    #[test]
+    fn workspace_exposes_the_links_it_holds() {
+        let mut ws = Workspace::new();
+        assert_eq!(ws.links(), &[] as &[crate::link::LinkEdge]);
+        let edge = crate::link::LinkEdge {
+            from: PkgId::new(0),
+            to: PkgId::new(1),
+            mode: crate::link::LinkMode::Cascade,
+            rule: crate::link::LinkRule::Explicit,
+        };
+        ws.push_link(edge);
+        assert_eq!(ws.links(), &[edge]);
+    }
+
+    #[test]
     fn rel_path_host_path_keeps_the_forward_slash_text() {
         let rel = RelPath::new("crates/core/Cargo.toml").unwrap();
         assert_eq!(

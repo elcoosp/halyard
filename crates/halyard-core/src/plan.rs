@@ -252,6 +252,42 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_plan_without_a_schema_row_defaults_to_the_v1_identifier() {
+        let json = r#"{"base_branch":"main","head":"9f2ca67","plan_hash":"blake3:ab12","releases":[],"edits":[],"order":[],"skipped":[]}"#;
+        let plan: Plan = serde_json::from_str(json).expect("the schema row is optional");
+        assert_eq!(plan.schema, PLAN_SCHEMA_V1);
+        assert_eq!(PLAN_SCHEMA_V1, "halyard-plan/v1");
+    }
+
+    #[test]
+    fn bump_is_none_is_true_only_for_none() {
+        assert!(Bump::None.is_none());
+        assert!(!Bump::Patch.is_none());
+        assert!(!Bump::Minor.is_none());
+        assert!(!Bump::Major.is_none());
+    }
+
+    #[cfg(feature = "schema-gen")]
+    #[test]
+    fn schema_document_carries_the_pinned_id_and_comment() {
+        let doc = schema_document().expect("the plan schema generates");
+        assert_eq!(
+            doc.get("$id").and_then(serde_json::Value::as_str),
+            Some("https://halyard.dev/schemas/halyard-plan-v1.json")
+        );
+        assert!(
+            doc.get("$comment")
+                .and_then(serde_json::Value::as_str)
+                .is_some_and(|c| c.contains("schema-check")),
+            "the generated schema carries its provenance comment"
+        );
+        assert!(
+            doc.get("properties").is_some(),
+            "the plan types generate a properties object: {doc}"
+        );
+    }
+
+    #[test]
     fn sample_plan_json_shape_matches_spec_example() {
         let plan = Plan {
             schema: PLAN_SCHEMA_V1.to_owned(),
