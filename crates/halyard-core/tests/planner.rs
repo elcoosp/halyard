@@ -1132,3 +1132,116 @@ fn unset_npm_options_leave_the_contract_optional() {
     assert_eq!(publish.access, None);
     assert_eq!(publish.provenance, None);
 }
+
+#[test]
+fn release_as_equal_to_the_manifest_version_forces_nothing() {
+    let mut ws = Workspace::new();
+    push_pkg(&mut ws, "app", Some("1.2.0"), "v{version}", "Cargo.toml").expect("fixture package");
+    let commits = vec![release_as_commit(1, "1.2.0").expect("fixture commit")];
+    let snapshot = snapshot(
+        &ws,
+        commits,
+        vec![vec![0]],
+        vec![Some(BaseRef {
+            tag: "v1.2.0".into(),
+            oid: oid(0).expect("fixture oid"),
+        })],
+        &"e".repeat(40),
+    );
+    let plan = plan(&snapshot, &cfg()).expect("the equal Release-As is a no-op, not an error");
+    assert!(
+        plan.releases.is_empty(),
+        "a Release-As equal to the manifest version forces no release: {plan:?}"
+    );
+    assert!(
+        plan.skipped
+            .iter()
+            .all(|skip| !skip.reason.contains("release_as")),
+        "no forced-version reason is recorded: {plan:?}"
+    );
+}
+
+#[test]
+fn a_pypi_package_publishes_to_the_pypi_registry() {
+    let mut ws = Workspace::new();
+    let id = push_pkg(
+        &mut ws,
+        "app",
+        Some("1.2.0"),
+        "v{version}",
+        "pyproject.toml",
+    )
+    .expect("fixture package");
+    if let Some(pkg) = ws.package_mut(id) {
+        pkg.ecosystem = Ecosystem::PyPi;
+    }
+    let commits = vec![commit(1, "feat", false, "grow surface", Some(7)).expect("fixture commit")];
+    let snapshot = snapshot(
+        &ws,
+        commits,
+        vec![vec![0]],
+        vec![Some(BaseRef {
+            tag: "v1.2.0".into(),
+            oid: oid(0).expect("fixture oid"),
+        })],
+        &"e".repeat(40),
+    );
+    let plan = plan(&snapshot, &cfg()).expect("the PyPI package plans");
+    let release = plan.releases.first().expect("one release");
+    let publish = release.publish.as_ref().expect("a publish decision");
+    assert_eq!(publish.registry, "pypi");
+}
+
+#[test]
+fn release_as_older_than_the_manifest_version_is_an_error() {
+    let mut ws = Workspace::new();
+    push_pkg(&mut ws, "app", Some("2.0.0"), "v{version}", "Cargo.toml").expect("fixture package");
+    let commits = vec![release_as_commit(1, "1.0.0").expect("fixture commit")];
+    let snapshot = snapshot(
+        &ws,
+        commits,
+        vec![vec![0]],
+        vec![Some(BaseRef {
+            tag: "v2.0.0".into(),
+            oid: oid(0).expect("fixture oid"),
+        })],
+        &"e".repeat(40),
+    );
+    let err = plan(&snapshot, &cfg()).expect_err("a Release-As below the manifest version refuses");
+    assert_eq!(err.code(), "E-PLAN-RELEASE-AS");
+}
+
+#[test]
+fn a_release_as_equal_to_the_manifest_does_not_suppress_the_feat_bump() {
+    // The `Release-As` no-op arm records nothing forced: the ordinary
+    // commit-derived bump still happens.
+    let mut ws = Workspace::new();
+    push_pkg(&mut ws, "app", Some("1.2.0"), "v{version}", "Cargo.toml").expect("fixture package");
+    let commits = vec![
+        commit(1, "feat", false, "grow surface", None).expect("fixture commit"),
+        release_as_commit(2, "1.2.0").expect("fixture commit"),
+    ];
+    let snapshot = snapshot(
+        &ws,
+        commits,
+        vec![vec![0, 1]],
+        vec![Some(BaseRef {
+            tag: "v1.2.0".into(),
+            oid: oid(0).expect("fixture oid"),
+        })],
+        &"e".repeat(40),
+    );
+    let plan = plan(&snapshot, &cfg()).expect("the equal Release-As plans");
+    let release = plan
+        .releases
+        .first()
+        .expect("the feat commit still bumps the package");
+    assert_eq!(release.to, "1.3.0");
+    assert!(
+        release
+            .reasons
+            .iter()
+            .all(|reason| !matches!(reason, halyard_core::PlanReason::ReleaseAs { .. })),
+        "the equal Release-As contributes no forced reason: {release:?}"
+    );
+}

@@ -647,10 +647,8 @@ impl State {
 
     /// Raises the bump of `id` to `b` (monotone: only increases).
     fn raise(&mut self, id: PkgId, b: Bump) {
-        if let Some(slot) = self.bumps.get_mut(id.to_usize())
-            && *slot < b
-        {
-            *slot = b;
+        if let Some(slot) = self.bumps.get_mut(id.to_usize()) {
+            *slot = (*slot).max(b);
         }
     }
 
