@@ -71,29 +71,32 @@ impl Csr {
     /// each node are sorted by `(target, kind)` for determinism.
     fn build(n: usize, mut edges: Vec<(usize, PkgId, DepKind)>) -> Self {
         edges.sort_by_key(|(from, to, kind)| (*from, to.to_u32(), *kind));
-        let mut offsets = Vec::with_capacity(n + 1);
         let mut targets = Vec::with_capacity(edges.len());
         let mut kinds = Vec::with_capacity(edges.len());
-        // Node `i`'s offset counts targets whose source id is `< i`, so
-        // each edge closes out the nodes it comes after. Sorted `from`
-        // values are strictly non-decreasing, hence one pass suffices.
-        let mut node = 0usize;
-        for (from, to, kind) in edges {
-            // A source id >= n was never consumed by the node scan either;
-            // skipping it keeps `offsets` at exactly `n + 1` entries.
-            if from >= n {
-                continue;
+        // Node `i`'s offset counts the targets whose source id is below
+        // it, so the offsets are the prefix sums of the per-node edge
+        // counts. A source id >= n belongs to no node and is skipped,
+        // which keeps `offsets` at exactly `n + 1` entries.
+        let mut counts = vec![0u32; n];
+        for (from, ..) in &edges {
+            if let Some(count) = counts.get_mut(*from) {
+                *count += 1;
             }
-            while node <= from {
-                offsets.push(u32::try_from(targets.len()).unwrap_or(u32::MAX));
-                node += 1;
-            }
+        }
+        let mut offsets = Vec::with_capacity(n + 1);
+        let mut running = 0u32;
+        offsets.push(running);
+        for count in &counts {
+            running += count;
+            offsets.push(running);
+        }
+        let kept = offsets.get(n).copied().unwrap_or(0);
+        for (_, to, kind) in edges {
             targets.push(to);
             kinds.push(kind);
         }
-        while offsets.len() < n + 1 {
-            offsets.push(u32::try_from(targets.len()).unwrap_or(u32::MAX));
-        }
+        targets.truncate(kept as usize);
+        kinds.truncate(kept as usize);
         Self {
             offsets,
             targets,
@@ -285,41 +288,15 @@ impl WorkspaceGraph {
             if let Some(flag) = on_stack.get_mut(start) {
                 *flag = true;
             }
-            // Frame = (node, next out-edge slot to visit).
-            let mut frames: Vec<(usize, usize)> = vec![(start, 0)];
+            // Frame = (node, remaining out-edge target positions).
+            let mut frames: Vec<(usize, std::ops::Range<usize>)> =
+                vec![(start, self.out.bounds(start).unwrap_or(0..0))];
             while let Some(frame) = frames.last_mut() {
-                let (v, slot) = *frame;
-                let bounds = self.out.bounds(v).unwrap_or(0..0);
-                if slot < bounds.len() {
-                    frame.1 += 1;
-                    // `slot < bounds.len()` bounds the target lookup.
-                    let Some(target) = self.out.targets.get(bounds.start + slot) else {
-                        continue;
-                    };
-                    let w = target.to_usize();
-                    if index.get(w).copied() == Some(UNVISITED) {
-                        if let Some(slot) = index.get_mut(w) {
-                            *slot = counter;
-                        }
-                        if let Some(slot) = low.get_mut(w) {
-                            *slot = counter;
-                        }
-                        counter += 1;
-                        stack.push(w);
-                        if let Some(flag) = on_stack.get_mut(w) {
-                            *flag = true;
-                        }
-                        frames.push((w, 0));
-                    } else if on_stack.get(w).copied() == Some(true) {
-                        // `w` is on the DFS stack: an ancestor of (or equal
-                        // to) `v`, so its index caps `v`'s low-link.
-                        if let (Some(low_v), Some(index_w)) = (low.get_mut(v), index.get(w)) {
-                            *low_v = (*low_v).min(*index_w);
-                        }
-                    }
-                } else {
+                let v = frame.0;
+                let next = frame.1.next();
+                let Some(pos) = next else {
                     frames.pop();
-                    if let Some(parent) = frames.last_mut()
+                    if let Some(parent) = frames.last()
                         && let Some(low_v) = low.get(v).copied()
                         && let Some(low_p) = low.get_mut(parent.0)
                     {
@@ -345,6 +322,36 @@ impl WorkspaceGraph {
                             && component.first().is_some_and(|id| self.self_loop(*id));
                         if component.len() > 1 || self_loop {
                             components.push(component);
+                        }
+                    }
+                    continue;
+                };
+                let Some(target) = self.out.targets.get(pos) else {
+                    continue;
+                };
+                let w = target.to_usize();
+                match index.get(w).copied() {
+                    Some(UNVISITED) => {
+                        if let Some(slot) = index.get_mut(w) {
+                            *slot = counter;
+                        }
+                        if let Some(slot) = low.get_mut(w) {
+                            *slot = counter;
+                        }
+                        counter += 1;
+                        stack.push(w);
+                        if let Some(flag) = on_stack.get_mut(w) {
+                            *flag = true;
+                        }
+                        frames.push((w, self.out.bounds(w).unwrap_or(0..0)));
+                    }
+                    _ => {
+                        // `w` is on the DFS stack: an ancestor of (or equal
+                        // to) `v`, so its index caps `v`'s low-link.
+                        if on_stack.get(w).copied() == Some(true)
+                            && let (Some(low_v), Some(index_w)) = (low.get_mut(v), index.get(w))
+                        {
+                            *low_v = (*low_v).min(*index_w);
                         }
                     }
                 }
@@ -378,46 +385,44 @@ impl WorkspaceGraph {
         let mut on_path: Vec<bool> = vec![false; n];
         let mut path: Vec<usize> = Vec::new();
         // Iterative DFS with explicit child cursors.
-        let mut frames: Vec<(usize, usize)> = vec![(start, 0)];
+        let mut frames: Vec<(usize, std::ops::Range<usize>)> =
+            vec![(start, self.out.bounds(start).unwrap_or(0..0))];
         path.push(start);
         // `start < n` bounds the slot.
         if let Some(flag) = on_path.get_mut(start) {
             *flag = true;
         }
         while let Some(frame) = frames.last_mut() {
-            let (v, slot) = *frame;
-            let bounds = self.out.bounds(v).unwrap_or(0..0);
-            if slot < bounds.len() {
-                frame.1 += 1;
-                // `slot < bounds.len()` bounds the target lookup.
-                let Some(target) = self.out.targets.get(bounds.start + slot) else {
-                    continue;
-                };
-                let w = target.to_usize();
-                if on_path.get(w).copied() == Some(true) {
-                    // Cycle: from the first occurrence of w on the path.
-                    let pos = path.iter().position(|x| *x == w).unwrap_or(0);
-                    // `pos` is inside `path`, so the tail slice always exists.
-                    let cycle = path.get(pos..).unwrap_or(&[]);
-                    let mut out: Vec<PkgId> = cycle
-                        .iter()
-                        .map(|x| PkgId::new(u32::try_from(*x).unwrap_or(u32::MAX)))
-                        .collect();
-                    out.push(PkgId::new(u32::try_from(w).unwrap_or(u32::MAX)));
-                    return out;
-                }
-                if ordered.get(w) == Some(&false) {
-                    path.push(w);
-                    if let Some(flag) = on_path.get_mut(w) {
-                        *flag = true;
-                    }
-                    frames.push((w, 0));
-                }
-            } else {
+            let next = frame.1.next();
+            let Some(pos) = next else {
                 frames.pop();
                 if let Some(flag) = path.pop().and_then(|last| on_path.get_mut(last)) {
                     *flag = false;
                 }
+                continue;
+            };
+            let Some(target) = self.out.targets.get(pos) else {
+                continue;
+            };
+            let w = target.to_usize();
+            if on_path.get(w).copied().unwrap_or(false) {
+                // Cycle: from the first occurrence of w on the path.
+                let pos = path.iter().position(|x| *x == w).unwrap_or(0);
+                // `pos` is inside `path`, so the tail slice always exists.
+                let cycle = path.get(pos..).unwrap_or(&[]);
+                let mut out: Vec<PkgId> = cycle
+                    .iter()
+                    .map(|x| PkgId::new(u32::try_from(*x).unwrap_or(u32::MAX)))
+                    .collect();
+                out.push(PkgId::new(u32::try_from(w).unwrap_or(u32::MAX)));
+                return out;
+            }
+            if let Some(false) = ordered.get(w) {
+                path.push(w);
+                if let Some(flag) = on_path.get_mut(w) {
+                    *flag = true;
+                }
+                frames.push((w, self.out.bounds(w).unwrap_or(0..0)));
             }
         }
         Vec::new()
@@ -507,6 +512,7 @@ mod tests {
             ]
         );
         assert!(g.out_neighbors(PkgId::new(9)).is_none());
+        assert!(!g.is_empty());
     }
 
     #[test]
@@ -574,6 +580,36 @@ mod tests {
         // d=3 and e=4 form the real normal-edge cycle (`skip` = 2 is
         // isolated and appears in no non-trivial component).
         assert!(sccs.contains(&vec![PkgId::new(3), PkgId::new(4)]));
+    }
+
+    #[test]
+    fn sccs_walk_cross_edges_and_dead_ends() {
+        // 1 -> 2 -> 1 and 4 -> 5 -> 4 are cycles linked by 0 -> 1, 0 -> 4
+        // and 5 -> 1 (an edge out of one component into another); 3 is a
+        // dead end that reaches nothing.
+        let ws = ws_from(&[
+            ("a", &[(1, DepKind::Normal), (4, DepKind::Normal)]),
+            ("b", &[(2, DepKind::Normal)]),
+            ("c", &[(1, DepKind::Normal)]),
+            ("d", &[]),
+            ("e", &[(5, DepKind::Normal)]),
+            ("f", &[(4, DepKind::Normal), (1, DepKind::Normal)]),
+        ]);
+        let g = WorkspaceGraph::build(&ws);
+        assert_eq!(
+            g.sccs(),
+            vec![
+                vec![PkgId::new(1), PkgId::new(2)],
+                vec![PkgId::new(4), PkgId::new(5)],
+            ]
+        );
+        // A node with no out-edges keeps its own (empty) neighbor slice
+        // even when later nodes carry edges.
+        assert_eq!(g.out_neighbors(PkgId::new(3)), Some(&[][..]));
+        assert_eq!(
+            g.out_neighbors(PkgId::new(5)).unwrap(),
+            &[PkgId::new(1), PkgId::new(4)]
+        );
     }
 
     #[test]
