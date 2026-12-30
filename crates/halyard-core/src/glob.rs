@@ -43,137 +43,95 @@ fn match_segment(pattern: &str, segment: &str) -> bool {
     seg_match(&pat, &seg)
 }
 
-/// Backtracking matcher over pattern/path segment char slices (classic
-/// greedy-with-last-star-fallback). Every star retry consumes exactly one
-/// more segment character, so the loop is bounded by `pat.len() ×
-/// seg.len()` steps — matching is total on every input (the previous
-/// version retried past the segment end and never terminated on
-/// non-matching star patterns).
+/// Segment matcher over pattern/path char slices: bottom-up DP over
+/// `(pattern char, segment char)` indices. `table[i * (m + 1) + j]` is
+/// true when `pat[i..]` matches `seg[j..]`; a `*` consumes zero segment
+/// characters (advance the pattern) or one more (stay on the star), so the
+/// table is filled in reverse and the walk is linear in `pat.len() ×
+/// seg.len()` on every input — no backtracking, no unbounded retry.
 fn seg_match(pat: &[char], seg: &[char]) -> bool {
-    let mut pi = 0usize;
-    let mut si = 0usize;
-    // Last star seen: its pattern index and the segment index its next
-    // retry starts from (the star has consumed `star_next` characters).
-    let mut star_pi: Option<usize> = None;
-    let mut star_next = 0usize;
-    loop {
-        let p = pat.get(pi).copied();
-        let s = seg.get(si).copied();
-        match (p, s) {
-            // Both exhausted: the segment matched exactly.
-            (None, None) => return true,
-            (Some('*'), _) => {
-                star_pi = Some(pi);
-                star_next = si;
-                pi += 1;
-            }
-            (Some('?'), Some(_)) => {
-                pi += 1;
-                si += 1;
-            }
-            (Some('['), Some(_)) => {
-                let Some(end) = class_end(pat, pi) else {
-                    // Unterminated class: treat `[` literally.
-                    if s == Some('[') {
-                        pi += 1;
-                        si += 1;
-                    } else if !backtrack(&mut pi, &mut si, &mut star_pi, &mut star_next, seg.len())
-                    {
-                        return false;
+    let n = pat.len();
+    let m = seg.len();
+    let row = m + 1;
+    let mut table = vec![false; (n + 1) * row];
+    for i in (0..=n).rev() {
+        for j in (0..=m).rev() {
+            let ok = match pat.get(i).copied() {
+                Some('*') => {
+                    let zero = table.get((i + 1) * row + j).copied().unwrap_or(false);
+                    let one = j < m && table.get(i * row + (j + 1)).copied().unwrap_or(false);
+                    zero || one
+                }
+                Some('?') => j < m && table.get((i + 1) * row + (j + 1)).copied().unwrap_or(false),
+                Some('[') => match class_end(pat, i) {
+                    Some(end) => {
+                        let body = pat.get(i + 1..end).unwrap_or(&[]);
+                        seg.get(j).is_some_and(|c| class_matches(body, *c))
+                            && table
+                                .get((end + 1) * row + (j + 1))
+                                .copied()
+                                .unwrap_or(false)
                     }
-                    continue;
-                };
-                let body = pat.get(pi + 1..end).unwrap_or(&[]);
-                if s.is_some_and(|c| class_matches(body, c)) {
-                    pi = end + 1;
-                    si += 1;
-                } else if !backtrack(&mut pi, &mut si, &mut star_pi, &mut star_next, seg.len()) {
-                    return false;
+                    // Unterminated class: `[` is a literal.
+                    None => {
+                        seg.get(j) == Some(&'[')
+                            && table.get((i + 1) * row + (j + 1)).copied().unwrap_or(false)
+                    }
+                },
+                Some(pc) => {
+                    seg.get(j) == Some(&pc)
+                        && table.get((i + 1) * row + (j + 1)).copied().unwrap_or(false)
                 }
-            }
-            (Some(pc), Some(sc)) if pc == sc => {
-                pi += 1;
-                si += 1;
-            }
-            // Mismatch or one side exhausted: retry from after the last
-            // star with the star consuming one more character; a star at
-            // the segment end cannot consume more ⇒ no match.
-            _ => {
-                if !backtrack(&mut pi, &mut si, &mut star_pi, &mut star_next, seg.len()) {
-                    return false;
-                }
+                None => j == m,
+            };
+            if let Some(cell) = table.get_mut(i * row + j) {
+                *cell = ok;
             }
         }
     }
-}
-
-/// The single failure path of [`seg_match`]: retry from after the last
-/// star with the star consuming one more character; returns `false` when
-/// no retryable star exists (none seen, or already consuming to the
-/// segment end) — the caller translates that into "no match".
-fn backtrack(
-    pi: &mut usize,
-    si: &mut usize,
-    star_pi: &mut Option<usize>,
-    star_next: &mut usize,
-    seg_len: usize,
-) -> bool {
-    match *star_pi {
-        Some(sp) if *star_next < seg_len => {
-            *star_next += 1;
-            *si = *star_next;
-            *pi = sp + 1;
-            true
-        }
-        _ => false,
-    }
+    table.first().copied().unwrap_or(false)
 }
 
 /// Finds the `]` closing a class opened at `open` (index of `[`); returns
 /// the index of `]`. Handles `[!`/`[^` prefixes and single `]` literals
 /// right after the opening (`[]]`).
 fn class_end(pat: &[char], open: usize) -> Option<usize> {
-    let mut i = open + 1;
-    if matches!(pat.get(i), Some('!' | '^')) {
-        i += 1;
+    let mut rest = pat.get(open + 1..)?;
+    let mut base = open + 1;
+    if matches!(rest.first(), Some('!' | '^')) {
+        rest = rest.get(1..).unwrap_or(&[]);
+        base += 1;
     }
-    if pat.get(i) == Some(&']') {
-        i += 1; // first `]` is a literal member
+    if rest.first() == Some(&']') {
+        rest = rest.get(1..).unwrap_or(&[]); // first `]` is a literal member
+        base += 1;
     }
-    while pat.get(i).is_some() && pat.get(i) != Some(&']') {
-        i += 1;
-    }
-    if pat.get(i) == Some(&']') {
-        Some(i)
-    } else {
-        None
-    }
+    let close = rest.iter().position(|&c| c == ']')?;
+    Some(base + close)
 }
 
 /// Evaluates the class body (`a-z`, `!abc`, …) against one char.
 fn class_matches(body: &[char], c: char) -> bool {
-    let (negated, body) = match body.first() {
+    let (negated, mut rest) = match body.first() {
         Some('!' | '^') => (true, body.get(1..).unwrap_or(&[])),
         _ => (false, body),
     };
     let mut hit = false;
-    let mut i = 0usize;
-    while i < body.len() {
-        let first = body.get(i).copied();
-        let dash = body.get(i + 1).copied();
-        let last = body.get(i + 2).copied();
-        if dash == Some('-') && last.is_some() {
-            if let (Some(a), Some(b)) = (first, last)
-                && (a..=b).contains(&c)
-            {
+    while let Some(first) = rest.first().copied() {
+        let dash = rest.get(1).copied();
+        let last = rest.get(2).copied();
+        if dash == Some('-')
+            && let Some(b) = last
+        {
+            if (first..=b).contains(&c) {
                 hit = true;
             }
-            i += 3;
+            rest = rest.get(3..).unwrap_or(&[]);
         } else {
-            if first == Some(c) {
+            if first == c {
                 hit = true;
             }
-            i += 1;
+            rest = rest.get(1..).unwrap_or(&[]);
         }
     }
     hit != negated
@@ -299,5 +257,24 @@ mod tests {
         assert!(!matches("a*a*a", "aXXaXXb"));
         assert!(matches("***", "anything/at/all"));
         assert!(matches("?", "?"));
+    }
+
+    #[test]
+    fn a_star_never_matches_past_the_segment_end() {
+        // Two stars each need their own literal: one segment cannot feed both.
+        assert!(!matches("*a*a", "a"));
+        assert!(!matches("??a", "a"));
+        assert!(!matches("*?a*", "a"));
+        assert!(!matches("**/a/**/a", "a"));
+        assert!(matches("*a*a", "aXa"));
+        assert!(matches("??a", "xya"));
+    }
+
+    #[test]
+    fn an_unterminated_class_is_a_literal_bracket() {
+        assert!(matches("a[b", "a[b"));
+        assert!(matches("[", "["));
+        assert!(!matches("a[b", "ab"));
+        assert!(!matches("a[b", "aXb"));
     }
 }

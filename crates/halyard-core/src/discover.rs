@@ -111,15 +111,12 @@ impl DiscoverCtx {
         let mut out: BTreeSet<&str> = BTreeSet::new();
         for key in &self.tree {
             let path = key.as_str();
-            let mut offset = 0usize;
-            while let Some(idx) = path.get(offset..).and_then(|s| s.find('/')) {
-                let end = offset + idx;
-                if end > 0
-                    && let Some(dir) = path.get(..end)
+            for (end, _) in path.match_indices('/') {
+                if let Some(dir) = path.get(..end)
+                    && !dir.is_empty()
                 {
                     out.insert(dir);
                 }
-                offset = end + 1;
             }
         }
         out.into_iter().collect()
@@ -528,6 +525,12 @@ mod tests {
         assert!(ctx.file("missing").is_none());
         let dirs = ctx.dirs();
         assert_eq!(dirs, vec!["a", "docs"]);
+        assert_eq!(
+            ctx.tree().collect::<Vec<_>>(),
+            vec!["Cargo.toml", "a/Cargo.toml", "docs/readme.md"]
+        );
+        assert_eq!(ctx_with(&[]).dirs(), Vec::<&str>::new());
+        assert_eq!(ctx_with(&[]).tree().count(), 0);
     }
 
     #[test]

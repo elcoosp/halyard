@@ -115,3 +115,41 @@ impl std::error::Error for EditFailure {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn edit_failures_carry_their_stable_codes_and_cause() {
+        let parse = EditFailure::Parse {
+            file: "Cargo.toml".to_owned(),
+            message: "boom".to_owned(),
+        };
+        assert_eq!(parse.code(), "E-EDIT-VERIFY");
+        let mismatch = EditFailure::SpanMismatch {
+            file: "Cargo.toml".to_owned(),
+            start: 1,
+            end: 2,
+        };
+        assert_eq!(mismatch.code(), "E-EDIT-PATCHES");
+        let detail = crate::rewrite::VersionError::new(
+            "^0.1",
+            &semver::Version::new(1, 0, 0),
+            crate::rewrite::UnrewritableReason::UpperBoundCrossed,
+        );
+        let unrewritable = EditFailure::Unrewritable {
+            file: "Cargo.toml".to_owned(),
+            detail,
+        };
+        assert_eq!(unrewritable.code(), "E-EDIT-UNREWRITABLE");
+        assert!(
+            std::error::Error::source(&unrewritable).is_some(),
+            "the rewriter detail is the structured cause"
+        );
+        assert!(
+            std::error::Error::source(&parse).is_none(),
+            "a parse failure carries no inner error"
+        );
+    }
+}
