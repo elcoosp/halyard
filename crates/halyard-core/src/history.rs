@@ -212,4 +212,27 @@ mod tests {
             Some("core-v0.4.1".to_owned())
         );
     }
+
+    #[test]
+    fn release_refs_expose_their_bases_in_package_order() {
+        let refs = ReleaseRefs::from_bases(vec![
+            Some(BaseRef {
+                tag: BString::from("core-v0.4.1"),
+                oid: Oid::from_hex(&[b'a'; 40]).unwrap(),
+            }),
+            None,
+        ]);
+        let bases = refs.bases();
+        assert_eq!(bases.len(), 2, "one slot per package");
+        assert_eq!(
+            bases
+                .first()
+                .and_then(|b| b.as_ref())
+                .map(|b| b.tag.to_string()),
+            Some("core-v0.4.1".to_owned())
+        );
+        assert!(bases.get(1).is_some_and(Option::is_none));
+        assert!(refs.base_of(PkgId::new(1)).is_none());
+        assert_eq!(ReleaseRefs::default().bases(), &[] as &[Option<BaseRef>]);
+    }
 }

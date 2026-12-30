@@ -251,6 +251,30 @@ fn dedup_by_precedence(edges: Vec<LinkEdge>) -> Vec<LinkEdge> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn link_modes_carry_their_wire_keys() {
+        assert_eq!(LinkMode::Cascade.wire_key(), "cascade");
+        assert_eq!(LinkMode::Lockstep.wire_key(), "lockstep");
+    }
+
+    #[test]
+    fn link_rules_carry_their_wire_keys() {
+        assert_eq!(LinkRule::NapiRs.wire_key(), "napi-rs");
+        assert_eq!(LinkRule::WasmPack.wire_key(), "wasm-pack");
+        assert_eq!(LinkRule::Explicit.wire_key(), "explicit");
+        assert_eq!(LinkRule::WorkspacePath.wire_key(), "workspace-path");
+    }
+
+    #[test]
+    fn explicit_rules_outrank_detected_ones_outrank_workspace_paths() {
+        assert_eq!(LinkRule::Explicit.rank(), 0);
+        assert_eq!(LinkRule::NapiRs.rank(), 1);
+        assert_eq!(LinkRule::WasmPack.rank(), 1);
+        assert_eq!(LinkRule::WorkspacePath.rank(), 2);
+        assert!(LinkRule::Explicit.rank() < LinkRule::NapiRs.rank());
+        assert!(LinkRule::NapiRs.rank() < LinkRule::WorkspacePath.rank());
+    }
     use crate::discover::Facets;
     use crate::package::{
         DepEdge, Ecosystem, GroupId, ManifestSite, Package, PathFilter, RelPath, TagTemplate,

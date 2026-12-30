@@ -804,6 +804,92 @@ mod tests {
     use super::*;
 
     #[test]
+    fn rel_path_host_path_keeps_the_forward_slash_text() {
+        let rel = RelPath::new("crates/core/Cargo.toml").unwrap();
+        assert_eq!(
+            rel.to_path_buf(),
+            std::path::PathBuf::from("crates/core/Cargo.toml")
+        );
+        assert_eq!(
+            RelPath::new("").unwrap().to_path_buf(),
+            std::path::PathBuf::new()
+        );
+    }
+
+    #[test]
+    fn path_filter_exposes_its_globs_and_emptiness() {
+        let filter = PathFilter::new(
+            vec!["crates/core/**".to_owned()],
+            vec!["crates/core/docs/**".to_owned()],
+        );
+        assert_eq!(filter.include(), &[BString::from("crates/core/**")]);
+        assert_eq!(filter.exclude(), &[BString::from("crates/core/docs/**")]);
+        assert!(!filter.is_empty(), "both lists carry a glob");
+        assert!(
+            !PathFilter::new(vec!["crates/core/**".to_owned()], Vec::new()).is_empty(),
+            "an include glob alone is not empty"
+        );
+        assert!(
+            !PathFilter::new(Vec::new(), vec!["docs/**".to_owned()]).is_empty(),
+            "an exclude glob alone is not empty"
+        );
+        assert!(PathFilter::new(Vec::new(), Vec::new()).is_empty());
+    }
+
+    #[test]
+    fn major_version_suffix_reads_the_go_module_vn_rules() {
+        assert_eq!(major_version_suffix("example.com/mod/v2"), Some(2));
+        assert_eq!(major_version_suffix("example.com/mod/v10"), Some(10));
+        assert_eq!(major_version_suffix("example.com/mod"), None);
+        assert_eq!(major_version_suffix("example.com/mod/v1"), None);
+        assert_eq!(major_version_suffix("example.com/mod/v0"), None);
+        // `N` must not start with a zero, carry dots, or be empty.
+        assert_eq!(major_version_suffix("example.com/mod/v02"), None);
+        assert_eq!(major_version_suffix("example.com/mod/v2.1"), None);
+        assert_eq!(major_version_suffix("example.com/mod/v"), None);
+        // An empty component or an empty name is not a module path.
+        assert_eq!(major_version_suffix("example.com//v2"), None);
+        assert_eq!(major_version_suffix(""), None);
+        assert_eq!(major_version_suffix("v2"), None);
+    }
+
+    #[test]
+    fn extract_version_refuses_pinned_placeholders_and_half_matches() {
+        // A version component pinned outside `{version}` (`{major}`)
+        // leaves a brace in the rendered prefix: no extraction.
+        let pinned = TagTemplate::parse("{name}-{major}-v{version}").unwrap();
+        assert_eq!(
+            pinned.extract_version("core-{major}-v1.2.3", "core", "cargo"),
+            None
+        );
+        assert_eq!(
+            pinned.extract_version("core-1-v1.2.3", "core", "cargo"),
+            None
+        );
+        // A tag that matches the prefix but not the suffix is not this
+        // template's tag, even when the middle parses as a version.
+        let suffixed = TagTemplate::parse("{name}@{version}.x").unwrap();
+        assert_eq!(
+            suffixed
+                .extract_version("core@1.2.3.x", "core", "cargo")
+                .map(|v| v.to_string()),
+            Some("1.2.3".to_owned())
+        );
+        assert_eq!(
+            suffixed.extract_version("core@1.2.3.z", "core", "cargo"),
+            None
+        );
+    }
+
+    #[test]
+    fn tag_template_duplicate_placeholder_still_refused() {
+        assert!(matches!(
+            TagTemplate::parse("{name}-{name}-v{version}"),
+            Err(TagTemplateError::DuplicatePlaceholder { .. })
+        ));
+    }
+
+    #[test]
     fn rel_path_validation() {
         assert!(RelPath::new("crates/core/Cargo.toml").is_some());
         assert!(RelPath::new("Cargo.toml").is_some());

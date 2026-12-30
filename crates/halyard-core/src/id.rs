@@ -106,6 +106,18 @@ mod tests {
     }
 
     #[test]
+    fn symbol_index_is_its_own_value() {
+        assert_eq!(Sym(0).to_u32(), 0);
+        assert_eq!(Sym(7).to_u32(), 7);
+        assert_eq!(Sym(u32::MAX).to_u32(), u32::MAX);
+        let mut interner = Interner::new();
+        let first = interner.intern("alpha");
+        let second = interner.intern("beta");
+        assert_eq!(first.to_u32(), 0);
+        assert_eq!(second.to_u32(), first.to_u32() + 1);
+    }
+
+    #[test]
     fn package_id_roundtrip() {
         let id = PkgId::new(7);
         assert_eq!(id.to_u32(), 7);
