@@ -446,31 +446,24 @@ impl TagTemplate {
         if raw.is_empty() {
             return Err(TagTemplateError::Empty);
         }
-        let bytes = raw.as_bytes();
         let mut seen: Vec<&str> = Vec::new();
-        let mut i = 0usize;
-        while i < bytes.len() {
-            if bytes.get(i) == Some(&b'{') {
-                let close = (i + 1..bytes.len()).find(|off| bytes.get(*off) == Some(&b'}'));
-                let close = close.ok_or(TagTemplateError::UnclosedBrace)?;
-                let token = raw
-                    .get(i + 1..close)
-                    .ok_or(TagTemplateError::UnclosedBrace)?;
-                if !Self::SUPPORTED.contains(&token) {
-                    return Err(TagTemplateError::UnknownPlaceholder {
-                        token: token.to_owned(),
-                    });
-                }
-                if seen.contains(&token) {
-                    return Err(TagTemplateError::DuplicatePlaceholder {
-                        token: token.to_owned(),
-                    });
-                }
-                seen.push(token);
-                i = close + 1;
-            } else {
-                i += 1;
+        let mut rest = raw;
+        while let Some((_, after)) = rest.split_once('{') {
+            let (token, tail) = after
+                .split_once('}')
+                .ok_or(TagTemplateError::UnclosedBrace)?;
+            if !Self::SUPPORTED.contains(&token) {
+                return Err(TagTemplateError::UnknownPlaceholder {
+                    token: token.to_owned(),
+                });
             }
+            if seen.contains(&token) {
+                return Err(TagTemplateError::DuplicatePlaceholder {
+                    token: token.to_owned(),
+                });
+            }
+            seen.push(token);
+            rest = tail;
         }
         if !seen.contains(&"version") {
             return Err(TagTemplateError::MissingVersionPlaceholder);
