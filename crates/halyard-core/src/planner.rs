@@ -888,19 +888,21 @@ fn union(parent: &mut [usize], a: usize, b: usize) {
     }
 }
 
-fn find_root(parent: &[usize], mut node: usize) -> usize {
-    while let Some(&p) = parent.get(node) {
-        if p == node {
-            return node;
+fn find_root(parent: &[usize], node: usize) -> usize {
+    let mut current = node;
+    for _ in 0..parent.len() {
+        let next = parent.get(current).copied().unwrap_or(current);
+        if next == current {
+            break;
         }
-        node = p;
+        current = next;
     }
-    node
+    current
 }
 
-/// Step 3: the cascade fixpoint (§10.4). Iterates the dependency-first
-/// topo order so each upstream's bump is final before its dependents are
-/// examined; repeats while something changed, bounded by `|V| + 1` rounds.
+/// Step 3: the cascade fixpoint (§10.4). A worklist fixpoint seeded with
+/// the dependency-first topo order: each upstream's bump is final before
+/// its dependents are examined, and a raised dependent is re-enqueued.
 /// Monotone (bumps only rise to `Patch`) ⇒ terminating.
 fn cascade(
     ws: &Workspace,
@@ -912,58 +914,54 @@ fn cascade(
     if cfg.cascade == CascadeMode::Never {
         return;
     }
-    let bound = ws.packages().len() + 1;
-    for _round in 0..bound {
-        let mut changed = false;
-        for upstream in order {
-            let u_bump = state.bump(*upstream);
-            if u_bump.is_none() {
-                continue;
-            }
-            let Some(u_pkg) = ws.package(*upstream) else {
-                continue;
-            };
-            let Some(u_from) = u_pkg.version.clone() else {
-                continue;
-            };
-            let u_new = apply_bump(&u_from, u_bump, &cfg.pre_major);
-            let Some(dependents) = graph.in_neighbors(*upstream) else {
-                continue;
-            };
-            for dependent in dependents {
-                let d_id = *dependent;
-                if state.bump(d_id) >= Bump::Patch {
-                    continue;
-                }
-                let Some(d_pkg) = ws.package(d_id) else {
-                    continue;
-                };
-                let mut fired: Option<(DepKind, CascadeWhy)> = None;
-                for dep in &d_pkg.deps {
-                    if dep.to != *upstream {
-                        continue;
-                    }
-                    if let Some(why) = cascade_reason(cfg, dep, d_pkg, &u_new) {
-                        fired = Some((dep.kind, why));
-                        break;
-                    }
-                }
-                if let Some((edge, why)) = fired {
-                    state.raise(d_id, Bump::Patch);
-                    state.push_reason(
-                        d_id,
-                        Reason::Cascade {
-                            via: *upstream,
-                            edge,
-                            why,
-                        },
-                    );
-                    changed = true;
-                }
-            }
+    // Worklist fixpoint: seed with the dependency-first order, then re-enqueue
+    // every dependent a cascade raises (bumps only rise, so it terminates).
+    let mut queue: std::collections::VecDeque<PkgId> = order.iter().copied().collect();
+    while let Some(upstream) = queue.pop_front() {
+        let u_bump = state.bump(upstream);
+        if u_bump.is_none() {
+            continue;
         }
-        if !changed {
-            break;
+        let Some(u_pkg) = ws.package(upstream) else {
+            continue;
+        };
+        let Some(u_from) = u_pkg.version.clone() else {
+            continue;
+        };
+        let u_new = apply_bump(&u_from, u_bump, &cfg.pre_major);
+        let Some(dependents) = graph.in_neighbors(upstream) else {
+            continue;
+        };
+        for dependent in dependents {
+            let d_id = *dependent;
+            if state.bump(d_id) >= Bump::Patch {
+                continue;
+            }
+            let Some(d_pkg) = ws.package(d_id) else {
+                continue;
+            };
+            let mut fired: Option<(DepKind, CascadeWhy)> = None;
+            for dep in &d_pkg.deps {
+                if dep.to != upstream {
+                    continue;
+                }
+                if let Some(why) = cascade_reason(cfg, dep, d_pkg, &u_new) {
+                    fired = Some((dep.kind, why));
+                    break;
+                }
+            }
+            if let Some((edge, why)) = fired {
+                state.raise(d_id, Bump::Patch);
+                state.push_reason(
+                    d_id,
+                    Reason::Cascade {
+                        via: upstream,
+                        edge,
+                        why,
+                    },
+                );
+                queue.push_back(d_id);
+            }
         }
     }
 }
@@ -1556,6 +1554,14 @@ fn zero_version() -> Version {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn union_find_roots_every_union_at_the_smaller_id() {
+        let parent = union_find(3, &[(PkgId::new(2), PkgId::new(1))]);
+        assert_eq!(parent, vec![0, 1, 1], "the smaller id becomes the root");
+        assert_eq!(find_root(&parent, 2), 1);
+        assert_eq!(find_root(&parent, 0), 0);
+    }
 
     #[test]
     fn unrewritable_errors_surface_the_rewriter_detail() {

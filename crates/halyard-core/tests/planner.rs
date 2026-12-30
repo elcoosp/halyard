@@ -1245,3 +1245,650 @@ fn a_release_as_equal_to_the_manifest_does_not_suppress_the_feat_bump() {
         "the equal Release-As contributes no forced reason: {release:?}"
     );
 }
+
+/// Adds one dependency edge of an explicit kind.
+fn add_dep_kind(
+    ws: &mut Workspace,
+    from: PkgId,
+    to: PkgId,
+    kind: DepKind,
+    req: &str,
+    site_file: &str,
+    span: (u32, u32),
+) -> bool {
+    let Some(req_spec) = VersionReq::parse(req).ok().map(ReqSpec::VersionReq) else {
+        return false;
+    };
+    let Some(site) = RelPath::new(site_file) else {
+        return false;
+    };
+    let raw = req.to_owned();
+    if let Some(pkg) = ws.package_mut(from) {
+        pkg.deps.push(DepEdge {
+            to,
+            kind,
+            req: req_spec,
+            site: ManifestSite {
+                file: site,
+                spans: vec![Span {
+                    start: span.0,
+                    end: span.1,
+                }],
+            },
+            raw: raw.into(),
+        });
+        return true;
+    }
+    false
+}
+
+#[test]
+fn a_fixed_group_lifts_every_member_to_the_strongest_bump() {
+    let mut ws = Workspace::new();
+    for name in ["a", "b", "c"] {
+        push_pkg(
+            &mut ws,
+            name,
+            Some("1.0.0"),
+            "{name}-v{version}",
+            &format!("crates/{name}/Cargo.toml"),
+        )
+        .expect("fixture package");
+    }
+    let commits = vec![
+        commit(1, "feat", false, "a adds a feature", None).expect("fixture commit"),
+        commit(2, "feat", true, "b breaks the API", None).expect("fixture commit"),
+    ];
+    let snapshot = snapshot(
+        &ws,
+        commits,
+        vec![vec![0], vec![1], Vec::new()],
+        vec![
+            Some(BaseRef {
+                tag: "a-v1.0.0".into(),
+                oid: oid(0).expect("fixture oid"),
+            }),
+            Some(BaseRef {
+                tag: "b-v1.0.0".into(),
+                oid: oid(0).expect("fixture oid"),
+            }),
+            Some(BaseRef {
+                tag: "c-v1.0.0".into(),
+                oid: oid(0).expect("fixture oid"),
+            }),
+        ],
+        &"c".repeat(40),
+    );
+    let mut config = cfg();
+    config.group_mode = halyard_core::planner::GroupMode::Fixed;
+    let plan = plan(&snapshot, &config).expect("plans");
+    for name in ["a", "b", "c"] {
+        let release = plan
+            .releases
+            .iter()
+            .find(|r| r.package == name)
+            .unwrap_or_else(|| panic!("{name} is released"));
+        assert_eq!(
+            release.to, "2.0.0",
+            "{name} rises to the group's strongest bump"
+        );
+    }
+    let c = plan
+        .releases
+        .iter()
+        .find(|r| r.package == "c")
+        .expect("c released");
+    assert!(
+        c.reasons.iter().any(|reason| matches!(
+            reason,
+            halyard_core::PlanReason::Cascade { via, why, .. }
+                if via == "b" && why == "lockstep_group"
+        )),
+        "c's lift names b as the source: {:?}",
+        c.reasons
+    );
+    let b = plan
+        .releases
+        .iter()
+        .find(|r| r.package == "b")
+        .expect("b released");
+    assert!(
+        !b.reasons.iter().any(|reason| matches!(
+            reason,
+            halyard_core::PlanReason::Cascade { why, .. } if why == "lockstep_group"
+        )),
+        "the strongest member is not lifted by a lockstep cascade: {:?}",
+        b.reasons
+    );
+}
+
+#[test]
+fn a_fixed_group_names_the_first_member_as_the_lockstep_source() {
+    let mut ws = Workspace::new();
+    for name in ["a", "b", "c"] {
+        push_pkg(
+            &mut ws,
+            name,
+            Some("1.0.0"),
+            "{name}-v{version}",
+            &format!("crates/{name}/Cargo.toml"),
+        )
+        .expect("fixture package");
+    }
+    let commits = vec![
+        commit(1, "feat", false, "a adds a feature", None).expect("fixture commit"),
+        commit(2, "feat", false, "b adds a feature", None).expect("fixture commit"),
+    ];
+    let snapshot = snapshot(
+        &ws,
+        commits,
+        vec![vec![0], vec![1], Vec::new()],
+        vec![
+            Some(BaseRef {
+                tag: "a-v1.0.0".into(),
+                oid: oid(0).expect("fixture oid"),
+            }),
+            Some(BaseRef {
+                tag: "b-v1.0.0".into(),
+                oid: oid(0).expect("fixture oid"),
+            }),
+            Some(BaseRef {
+                tag: "c-v1.0.0".into(),
+                oid: oid(0).expect("fixture oid"),
+            }),
+        ],
+        &"c".repeat(40),
+    );
+    let mut config = cfg();
+    config.group_mode = halyard_core::planner::GroupMode::Fixed;
+    let plan = plan(&snapshot, &config).expect("plans");
+    let c = plan
+        .releases
+        .iter()
+        .find(|r| r.package == "c")
+        .expect("c released");
+    assert!(
+        c.reasons.iter().any(|reason| matches!(
+            reason,
+            halyard_core::PlanReason::Cascade { via, why, .. }
+                if via == "a" && why == "lockstep_group"
+        )),
+        "a tie keeps the first member as the source: {:?}",
+        c.reasons
+    );
+}
+
+#[test]
+fn cascade_always_fires_for_a_normal_edge_of_a_publishable_dependent() {
+    let mut ws = Workspace::new();
+    let up = push_pkg(
+        &mut ws,
+        "up",
+        Some("1.0.0"),
+        "{name}-v{version}",
+        "crates/up/Cargo.toml",
+    )
+    .expect("fixture package");
+    let normal = push_pkg(
+        &mut ws,
+        "normal",
+        Some("1.0.0"),
+        "{name}-v{version}",
+        "crates/normal/Cargo.toml",
+    )
+    .expect("fixture package");
+    assert!(add_dep(
+        &mut ws,
+        normal,
+        up,
+        "^1",
+        "crates/normal/Cargo.toml",
+        (30, 34)
+    ));
+    let commits =
+        vec![commit(1, "feat", false, "up adds a feature", None).expect("fixture commit")];
+    let snapshot = snapshot(
+        &ws,
+        commits,
+        vec![vec![0], Vec::new()],
+        vec![
+            Some(BaseRef {
+                tag: "up-v1.0.0".into(),
+                oid: oid(0).expect("fixture oid"),
+            }),
+            Some(BaseRef {
+                tag: "normal-v1.0.0".into(),
+                oid: oid(0).expect("fixture oid"),
+            }),
+        ],
+        &"c".repeat(40),
+    );
+    let mut always = cfg();
+    always.cascade = halyard_core::planner::CascadeMode::Always;
+    let plan = plan(&snapshot, &always).expect("plans");
+    let normal = plan
+        .releases
+        .iter()
+        .find(|r| r.package == "normal")
+        .expect("normal cascades");
+    assert_eq!(normal.to, "1.0.1");
+    assert!(
+        normal.reasons.iter().any(|reason| matches!(
+            reason,
+            halyard_core::PlanReason::Cascade { via, why, .. }
+                if via == "up" && why == "policy_always"
+        )),
+        "a satisfied requirement still fires under cascade = always: {:?}",
+        normal.reasons
+    );
+}
+
+#[test]
+fn cascade_always_skips_dev_edges_and_unpublishable_dependents() {
+    let mut ws = Workspace::new();
+    let up = push_pkg(
+        &mut ws,
+        "up",
+        Some("1.0.0"),
+        "{name}-v{version}",
+        "crates/up/Cargo.toml",
+    )
+    .expect("fixture package");
+    let dev = push_pkg(
+        &mut ws,
+        "dev",
+        Some("1.0.0"),
+        "{name}-v{version}",
+        "crates/dev/Cargo.toml",
+    )
+    .expect("fixture package");
+    let private = push_pkg(
+        &mut ws,
+        "private",
+        Some("1.0.0"),
+        "{name}-v{version}",
+        "crates/private/Cargo.toml",
+    )
+    .expect("fixture package");
+    assert!(add_dep_kind(
+        &mut ws,
+        dev,
+        up,
+        DepKind::Dev,
+        "^1",
+        "crates/dev/Cargo.toml",
+        (30, 34)
+    ));
+    assert!(add_dep(
+        &mut ws,
+        private,
+        up,
+        "^1",
+        "crates/private/Cargo.toml",
+        (30, 34)
+    ));
+    if let Some(pkg) = ws.package_mut(private) {
+        pkg.publishable = false;
+    }
+    let commits =
+        vec![commit(1, "feat", false, "up adds a feature", None).expect("fixture commit")];
+    let snapshot = snapshot(
+        &ws,
+        commits,
+        vec![vec![0], Vec::new(), Vec::new()],
+        vec![
+            Some(BaseRef {
+                tag: "up-v1.0.0".into(),
+                oid: oid(0).expect("fixture oid"),
+            }),
+            Some(BaseRef {
+                tag: "dev-v1.0.0".into(),
+                oid: oid(0).expect("fixture oid"),
+            }),
+            Some(BaseRef {
+                tag: "private-v1.0.0".into(),
+                oid: oid(0).expect("fixture oid"),
+            }),
+        ],
+        &"c".repeat(40),
+    );
+    let mut always = cfg();
+    always.cascade = halyard_core::planner::CascadeMode::Always;
+    let plan = plan(&snapshot, &always).expect("plans");
+    assert!(
+        plan.releases.iter().all(|r| r.package != "dev"),
+        "a dev edge never cascades"
+    );
+    assert!(
+        plan.releases.iter().all(|r| r.package != "private"),
+        "an unpublishable dependent does not cascade"
+    );
+}
+
+#[test]
+fn cascade_mode_never_suppresses_the_policy_cascade() {
+    let mut ws = Workspace::new();
+    let up = push_pkg(
+        &mut ws,
+        "up",
+        Some("1.0.0"),
+        "{name}-v{version}",
+        "crates/up/Cargo.toml",
+    )
+    .expect("fixture package");
+    let normal = push_pkg(
+        &mut ws,
+        "normal",
+        Some("1.0.0"),
+        "{name}-v{version}",
+        "crates/normal/Cargo.toml",
+    )
+    .expect("fixture package");
+    assert!(add_dep(
+        &mut ws,
+        normal,
+        up,
+        "^1",
+        "crates/normal/Cargo.toml",
+        (30, 34)
+    ));
+    let commits =
+        vec![commit(1, "feat", false, "up adds a feature", None).expect("fixture commit")];
+    let snapshot = snapshot(
+        &ws,
+        commits,
+        vec![vec![0], Vec::new()],
+        vec![
+            Some(BaseRef {
+                tag: "up-v1.0.0".into(),
+                oid: oid(0).expect("fixture oid"),
+            }),
+            Some(BaseRef {
+                tag: "normal-v1.0.0".into(),
+                oid: oid(0).expect("fixture oid"),
+            }),
+        ],
+        &"c".repeat(40),
+    );
+    let mut never = cfg();
+    never.cascade = halyard_core::planner::CascadeMode::Never;
+    let never_plan = plan(&snapshot, &never).expect("plans");
+    assert!(
+        never_plan.releases.iter().all(|r| r.package != "normal"),
+        "cascade = never suppresses the policy cascade"
+    );
+}
+
+#[test]
+fn promotion_skips_disabled_packages_and_packages_behind_their_tag() {
+    // `release_disabled` wins over the promotion rule: a prerelease
+    // manifest with no commits plans nothing when its package is disabled.
+    let mut ws = Workspace::new();
+    push_pkg(
+        &mut ws,
+        "app",
+        Some("1.3.0-rc.2"),
+        "v{version}",
+        "Cargo.toml",
+    )
+    .expect("fixture package");
+    let promoting = snapshot(
+        &ws,
+        Vec::new(),
+        vec![Vec::new()],
+        vec![Some(BaseRef {
+            tag: "v1.3.0-rc.2".into(),
+            oid: oid(0).expect("fixture oid"),
+        })],
+        &"a".repeat(40),
+    );
+    let mut disabled = cfg();
+    disabled.release_disabled.insert("app".to_owned());
+    let plan_disabled = plan(&promoting, &disabled).expect("plans");
+    assert!(
+        plan_disabled.releases.is_empty(),
+        "a release-disabled package never promotes"
+    );
+
+    // A manifest behind the latest release tag is never tagged downward:
+    // the promotion rule steps aside (the reconciliation reports `behind`).
+    let behind = snapshot(
+        &ws,
+        Vec::new(),
+        vec![Vec::new()],
+        vec![Some(BaseRef {
+            tag: "v2.0.0".into(),
+            oid: oid(0).expect("fixture oid"),
+        })],
+        &"a".repeat(40),
+    );
+    let plan_behind = plan(&behind, &cfg()).expect("plans");
+    assert!(
+        plan_behind.releases.is_empty(),
+        "a manifest behind its latest tag never promotes"
+    );
+}
+
+#[test]
+fn a_satisfied_requirement_does_not_cascade_by_default() {
+    let mut ws = Workspace::new();
+    let up = push_pkg(
+        &mut ws,
+        "up",
+        Some("1.0.0"),
+        "{name}-v{version}",
+        "crates/up/Cargo.toml",
+    )
+    .expect("fixture package");
+    let down = push_pkg(
+        &mut ws,
+        "down",
+        Some("1.0.0"),
+        "{name}-v{version}",
+        "crates/down/Cargo.toml",
+    )
+    .expect("fixture package");
+    assert!(add_dep(
+        &mut ws,
+        down,
+        up,
+        "^1",
+        "crates/down/Cargo.toml",
+        (30, 34)
+    ));
+    let commits =
+        vec![commit(1, "feat", false, "up adds a feature", None).expect("fixture commit")];
+    let snapshot = snapshot(
+        &ws,
+        commits,
+        vec![vec![0], Vec::new()],
+        vec![
+            Some(BaseRef {
+                tag: "up-v1.0.0".into(),
+                oid: oid(0).expect("fixture oid"),
+            }),
+            Some(BaseRef {
+                tag: "down-v1.0.0".into(),
+                oid: oid(0).expect("fixture oid"),
+            }),
+        ],
+        &"c".repeat(40),
+    );
+    let plan = plan(&snapshot, &cfg()).expect("plans");
+    assert_eq!(
+        plan.releases.len(),
+        1,
+        "only up releases: ^1 still admits 1.1.0"
+    );
+}
+
+#[test]
+fn a_duplicate_site_rewrite_is_emitted_once() {
+    let mut ws = Workspace::new();
+    let up = push_pkg(
+        &mut ws,
+        "up",
+        Some("0.4.1"),
+        "{name}-v{version}",
+        "crates/up/Cargo.toml",
+    )
+    .expect("fixture package");
+    let down = push_pkg(
+        &mut ws,
+        "down",
+        Some("1.0.0"),
+        "{name}-v{version}",
+        "crates/down/Cargo.toml",
+    )
+    .expect("fixture package");
+    // Two identical edges at the same site: the rewrite is deduplicated.
+    assert!(add_dep(
+        &mut ws,
+        down,
+        up,
+        "^0.4",
+        "crates/down/Cargo.toml",
+        (30, 34)
+    ));
+    assert!(add_dep(
+        &mut ws,
+        down,
+        up,
+        "^0.4",
+        "crates/down/Cargo.toml",
+        (30, 34)
+    ));
+    let commits =
+        vec![commit(1, "feat", true, "up breaks contract", None).expect("fixture commit")];
+    let snapshot = snapshot(
+        &ws,
+        commits,
+        vec![vec![0], Vec::new()],
+        vec![
+            Some(BaseRef {
+                tag: "up-v0.4.1".into(),
+                oid: oid(0).expect("fixture oid"),
+            }),
+            Some(BaseRef {
+                tag: "down-v1.0.0".into(),
+                oid: oid(0).expect("fixture oid"),
+            }),
+        ],
+        &"c".repeat(40),
+    );
+    let plan = plan(&snapshot, &cfg()).expect("plans");
+    let edit = plan
+        .edits
+        .iter()
+        .find(|edit| edit.file == "crates/down/Cargo.toml")
+        .expect("the dependent's requirement is rewritten");
+    let rewrites = edit
+        .patches
+        .iter()
+        .filter(|patch| patch.text == "^0.5")
+        .count();
+    assert_eq!(rewrites, 1, "one site, one patch: {:?}", edit.patches);
+}
+
+#[test]
+fn a_configured_package_channel_keeps_a_prerelease_manifest_on_its_train() {
+    let mut ws = Workspace::new();
+    push_pkg(
+        &mut ws,
+        "app",
+        Some("1.3.0-rc.2"),
+        "v{version}",
+        "Cargo.toml",
+    )
+    .expect("fixture package");
+    let snapshot = snapshot(
+        &ws,
+        Vec::new(),
+        vec![Vec::new()],
+        vec![Some(BaseRef {
+            tag: "v1.3.0-rc.2".into(),
+            oid: oid(0).expect("fixture oid"),
+        })],
+        &"a".repeat(40),
+    );
+    let config = with_override(cfg(), "app", "rc");
+    let plan = plan(&snapshot, &config).expect("plans");
+    assert!(
+        plan.releases.iter().all(|r| r.to != "1.3.0"),
+        "a package with a configured channel never promotes to stable: {:?}",
+        plan.releases
+    );
+}
+
+#[test]
+fn cascade_always_fires_for_a_path_only_edge_but_not_by_default() {
+    let mut ws = Workspace::new();
+    let up = push_pkg(
+        &mut ws,
+        "up",
+        Some("1.0.0"),
+        "{name}-v{version}",
+        "crates/up/Cargo.toml",
+    )
+    .expect("fixture package");
+    let down = push_pkg(
+        &mut ws,
+        "down",
+        Some("1.0.0"),
+        "{name}-v{version}",
+        "crates/down/Cargo.toml",
+    )
+    .expect("fixture package");
+    if let Some(pkg) = ws.package_mut(down) {
+        pkg.deps.push(DepEdge {
+            to: up,
+            kind: DepKind::Normal,
+            req: ReqSpec::PathOnly,
+            site: ManifestSite {
+                file: RelPath::new("crates/down/Cargo.toml").expect("fixture path"),
+                spans: vec![Span { start: 30, end: 34 }],
+            },
+            raw: "path = \"../up\"".into(),
+        });
+    }
+    let commits =
+        vec![commit(1, "feat", false, "up adds a feature", None).expect("fixture commit")];
+    let snapshot = snapshot(
+        &ws,
+        commits,
+        vec![vec![0], Vec::new()],
+        vec![
+            Some(BaseRef {
+                tag: "up-v1.0.0".into(),
+                oid: oid(0).expect("fixture oid"),
+            }),
+            Some(BaseRef {
+                tag: "down-v1.0.0".into(),
+                oid: oid(0).expect("fixture oid"),
+            }),
+        ],
+        &"c".repeat(40),
+    );
+    let default_plan = plan(&snapshot, &cfg()).expect("plans");
+    assert!(
+        default_plan.releases.iter().all(|r| r.package != "down"),
+        "a path-only edge never cascades under the default policy"
+    );
+    let mut always = cfg();
+    always.cascade = halyard_core::planner::CascadeMode::Always;
+    let always_plan = plan(&snapshot, &always).expect("plans");
+    let down = always_plan
+        .releases
+        .iter()
+        .find(|r| r.package == "down")
+        .expect("down cascades");
+    assert!(
+        down.reasons.iter().any(|reason| matches!(
+            reason,
+            halyard_core::PlanReason::Cascade { via, why, .. }
+                if via == "up" && why == "policy_always"
+        )),
+        "cascade = always fires for a normal path edge: {:?}",
+        down.reasons
+    );
+}
