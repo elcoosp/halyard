@@ -386,3 +386,109 @@ fn numeric_precision(raw: &str) -> usize {
         .count()
         .clamp(1, 3)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn rewritten(req: &str, new: &str, policy: UpperBoundPolicy) -> String {
+        let version = Version::parse(new).expect("fixture version");
+        match rewrite_requirement(req, &version, policy) {
+            Ok(RewriteOutcome::Rewritten(text)) => text,
+            other => panic!("{req} -> {new} must rewrite, got {other:?}"),
+        }
+    }
+
+    fn refused(req: &str, new: &str, policy: UpperBoundPolicy) -> VersionError {
+        let version = Version::parse(new).expect("fixture version");
+        match rewrite_requirement(req, &version, policy) {
+            Err(error) => error,
+            other => panic!("{req} -> {new} must refuse, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn single_comparators_keep_their_operator_and_precision() {
+        let widen = UpperBoundPolicy::Widen;
+        assert_eq!(rewritten("0.4", "0.5.0", widen), "0.5");
+        assert_eq!(rewritten("^0.4.1", "0.5.0", widen), "^0.5.0");
+        assert_eq!(rewritten("~1.2.3", "1.3.0", widen), "~1.3.0");
+        assert_eq!(rewritten("=1.0.0", "2.0.0", widen), "=2.0.0");
+        assert_eq!(rewritten("1.*", "2.0.0", widen), "2.*");
+        assert_eq!(rewritten("1.2.*", "1.3.0", widen), "1.3.*");
+        assert_eq!(rewritten("^0.4.1", "0.5.0-rc.1", widen), "^0.5.0-rc.1");
+        assert_eq!(rewritten("0.4", "1.0.0-rc.1", widen), "1.0.0-rc.1");
+    }
+
+    #[test]
+    fn less_upper_bounds_widen_or_refuse_by_policy() {
+        let widen = UpperBoundPolicy::Widen;
+        assert_eq!(rewritten("<2", "2.0.0", widen), "<3");
+        assert_eq!(rewritten("<2.0", "2.0.1", widen), "<3.0");
+        assert_eq!(rewritten("<2.0.0", "2.0.1", widen), "<3.0.0");
+        assert_eq!(rewritten("<2", "2.0.0-rc.1", widen), ">=2.0.0-rc.1, <3");
+        let refused_error = refused("<2", "2.0.0", UpperBoundPolicy::Error);
+        assert_eq!(
+            refused_error.reason(),
+            UnrewritableReason::UpperBoundCrossed
+        );
+        assert_eq!(refused_error.req(), "<2");
+        assert_eq!(refused_error.new_version(), "2.0.0");
+    }
+
+    #[test]
+    fn closed_and_strict_bounds_and_bad_text_are_refused_with_codes() {
+        let widen = UpperBoundPolicy::Widen;
+        let closed = refused("<=1.0.0", "1.0.1", widen);
+        assert_eq!(closed.reason(), UnrewritableReason::UpperBoundCrossed);
+        assert_eq!(closed.code(), VersionError::CODE);
+        assert_eq!(closed.code(), "E-EDIT-UNREWRITABLE");
+        assert!(closed.to_string().contains("E-EDIT-UNREWRITABLE"));
+        let strict = refused(">1.0.0", "1.0.0", widen);
+        assert_eq!(strict.reason(), UnrewritableReason::UpperBoundCrossed);
+        let unparseable = refused("not-a-req", "1.0.0", widen);
+        assert_eq!(unparseable.reason(), UnrewritableReason::Unparseable);
+    }
+
+    #[test]
+    fn protocols_and_wildcards_and_satisfied_requirements_are_unchanged() {
+        let new = Version::parse("1.5.0").expect("fixture version");
+        for (req, because) in [
+            ("workspace:^1", UnchangedReason::Protocol),
+            ("catalog:foo", UnchangedReason::Protocol),
+            ("link:../x", UnchangedReason::Protocol),
+            ("file:../x", UnchangedReason::Protocol),
+            ("*", UnchangedReason::Any),
+            ("^1.0", UnchangedReason::Satisfied),
+            (">=1.0.0", UnchangedReason::Satisfied),
+        ] {
+            match rewrite_requirement(req, &new, UpperBoundPolicy::Widen) {
+                Ok(RewriteOutcome::Unchanged { because: got }) => assert_eq!(got, because, "{req}"),
+                other => panic!("{req} must be unchanged, got {other:?}"),
+            }
+        }
+    }
+
+    #[test]
+    fn a_window_widens_on_its_upper_bound_or_raises_only_its_floor() {
+        let widen = UpperBoundPolicy::Widen;
+        assert_eq!(rewritten(">=1.0.0, <2", "2.0.0", widen), ">=2.0, <3");
+        assert_eq!(
+            rewritten(">=1.0.0, <2", "2.0.0-rc.1", widen),
+            ">=2.0.0-rc.1, <3"
+        );
+        assert_eq!(rewritten(">=1.0.0, <2", "0.9.0", widen), ">=0.9, <2");
+        assert_eq!(rewritten("^1.0.0, <2", "0.9.0", widen), ">=0.9, <2");
+        let crossed = refused(">=1.0.0, <2", "2.0.0", UpperBoundPolicy::Error);
+        assert_eq!(crossed.reason(), UnrewritableReason::UpperBoundCrossed);
+        let not_a_window = refused(">=1.0.0, <=2.0.0", "2.0.1", widen);
+        assert_eq!(not_a_window.reason(), UnrewritableReason::UpperBoundCrossed);
+        let floor_refused = refused(">1.0.0, <2", "0.9.0", widen);
+        assert_eq!(
+            floor_refused.reason(),
+            UnrewritableReason::UpperBoundCrossed
+        );
+        let three_parts = refused(">=1.0.0, <2, <3", "2.0.1", widen);
+        assert_eq!(three_parts.reason(), UnrewritableReason::UpperBoundCrossed);
+    }
+}

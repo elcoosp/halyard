@@ -173,5 +173,35 @@ mod tests {
         assert!(Oid::from_hex(&[b'0'; 39]).is_none());
         assert!(Oid::from_hex(&[b'0'; 65]).is_none());
         assert!(Oid::from_hex(&[b'g'; 40]).is_none());
+        assert_eq!(
+            sha1.as_bytes(),
+            b"abcdef0123456789abcdef0123456789abcdef01",
+            "as_bytes is the lowercase hex payload"
+        );
+    }
+
+    #[test]
+    fn a_reason_chain_counts_and_iterates_in_recorded_order() {
+        let mut chain = ReasonChain::new();
+        assert_eq!(chain.len(), 0);
+        assert!(chain.is_empty());
+        chain.push(Reason::InitialRelease);
+        chain.push(Reason::Changeset {
+            file: BString::from(".halyard/changes/a.md"),
+        });
+        assert_eq!(chain.len(), 2);
+        assert!(!chain.is_empty());
+        let seen: Vec<&Reason> = (&chain).into_iter().collect();
+        assert_eq!(seen, chain.iter().collect::<Vec<&Reason>>());
+        assert_eq!(
+            seen,
+            vec![
+                &Reason::InitialRelease,
+                &Reason::Changeset {
+                    file: BString::from(".halyard/changes/a.md")
+                }
+            ],
+            "iteration keeps the recorded order"
+        );
     }
 }

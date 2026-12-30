@@ -462,3 +462,45 @@ fn planned_releases_come_from_the_plan_rows() {
         }]
     );
 }
+
+#[test]
+fn the_latest_tag_is_the_highest_semver_not_the_string_maximum() {
+    // 1.10.0 sorts above 1.9.0 and 1.2.0 under semver even though
+    // "1.2.0" > "1.10.0" as text.
+    let mut ws = Workspace::new();
+    push_pkg(
+        &mut ws,
+        "app",
+        Some("1.10.0"),
+        "v{version}",
+        Ecosystem::Cargo,
+    );
+    let cfg = PlanConfig::default_values();
+    let tag_list = tags(&["v1.2.0", "v1.10.0", "v1.9.0"]);
+    let states = reconcile_tags(&ws, &tag_list, &cfg, &[]);
+    let first = states.first().expect("one row");
+    assert_eq!(
+        first.latest_tag.as_deref(),
+        Some("v1.10.0"),
+        "the highest semver tag wins"
+    );
+    assert_eq!(first.state, TagState::Tagged);
+
+    // A manifest below the highest tag is behind, never pending — and the
+    // highest tag is still the semver maximum.
+    let mut behind_ws = Workspace::new();
+    push_pkg(
+        &mut behind_ws,
+        "app",
+        Some("1.9.0"),
+        "v{version}",
+        Ecosystem::Cargo,
+    );
+    let behind = reconcile_tags(&behind_ws, &tag_list, &cfg, &[]);
+    let row = behind.first().expect("one row");
+    assert_eq!(row.state, TagState::Behind);
+    assert_eq!(
+        row.latest_version.as_ref().map(ToString::to_string),
+        Some("1.10.0".to_owned())
+    );
+}
