@@ -16,16 +16,21 @@ promise); the schema documents are additionally gated by
 
 ## Exit codes
 
-The exit-code vocabulary is three values, stable forever:
+The exit-code vocabulary is stable forever: three base values, plus the
+two §15.4 refinements the shell can return for a named condition.
 
 | Code | Meaning | Source |
 |---|---|---|
 | `0` | the run did what was asked (including a dry run) | the command's success path |
 | `1` | an application error: the diagnosis is the stable §15.4 code (`E-*`), printed with the condition and the fix | the `CliError` path in `crates/halyard-cli/src/main.rs` |
 | `2` | a usage error: unknown flag or subcommand — the process never starts | clap's own refusal |
+| `3` | a release is pending | `halyard check --exit-code` |
+| `4` | a partial publish (retryable) | `halyard publish` |
 
-Shell scripts gate on the code, not the text. The pinned gate:
-`exit_codes_are_the_documented_contract`.
+Shell scripts gate on the code, not the text. The pinned gates:
+`exit_codes_are_the_documented_contract` (behaviour of 0/1/2) and
+`cargo run -p xtask -- check-readme` (this table, the site's table and the
+codes the CLI source can return stay the same set).
 
 ## CLI JSON
 

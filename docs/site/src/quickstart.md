@@ -1,15 +1,24 @@
 # Quickstart
 
-Halyard requires a stable Rust toolchain.
+Building from source requires a stable Rust toolchain.
 
 ## Install
 
+Install the prebuilt static binary (Linux x86_64/aarch64, macOS x86_64/arm64 —
+no Rust toolchain needed):
+
 ```bash
-# install from git (pre-1.0; crates.io release pending)
+curl -LsSf https://github.com/elcoosp/halyard/releases/latest/download/halyard-install.sh | sh
+# installs to ~/.local/bin (override with HALYARD_INSTALL_DIR; pin with HALYARD_VERSION=v0.1.0)
+```
+
+Or build from source:
+
+```bash
 cargo install --git https://github.com/elcoosp/halyard --package halyard-cli --locked
 ```
 
-To build from source instead:
+Or build the checkout itself:
 
 ```bash
 git clone https://github.com/elcoosp/halyard.git
@@ -22,7 +31,7 @@ cargo build --release
 
 ```bash
 cd your-monorepo
-halyard plan      # works with zero config in standard Cargo + pnpm layouts
+halyard plan      # works with zero config in standard Cargo + pnpm layouts, and for Blood workspaces
 halyard init      # optional: scaffold halyard.toml to customize
 ```
 

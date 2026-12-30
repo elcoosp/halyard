@@ -19,6 +19,15 @@ manifest and enforces the dependency rules on every run.
 | `halyard-discover` | topology + manifests → workspace |
 | `halyard-eco-cargo` | Cargo adapter: discovery, manifest + lockfile patchers |
 | `halyard-eco-npm` | npm/pnpm adapter: discovery, JSON edit, pnpm-lock patcher |
+| `halyard-eco-pypi` | PyPI/uv adapter: PEP 621 discovery, PEP 440 strategy, pyproject edits |
+| `halyard-eco-gomod` | Go adapter: go.mod/go.work discovery, tag-only planning, subdir tags |
+| `halyard-eco-maven` | Maven/Gradle adapter: pom.xml + build.gradle(.kts) + settings.gradle(.kts) discovery, project edges, edits |
+| `halyard-eco-nuget` | NuGet adapter: SDK-style .csproj discovery, pack-slot versions, edits |
+| `halyard-eco-dart` | Dart/pub adapter: pubspec.yaml discovery, pub workspaces, edits |
+| `halyard-eco-rubygems` | RubyGems adapter: .gemspec discovery, Gem::Version strategy, edits |
+| `halyard-eco-generic` | `generic` adapter: config-declared packages over regex-edited files |
+| `halyard-eco-docker` | Docker adapter: Dockerfile discovery, OCI version labels, edits |
+| `halyard-eco-blood` | Blood adapter: package.blood/workspace.blood discovery, repo-tag release, fixed group |
 | `halyard-git` | gix engine: refs, history walk, tag phase, push, smart fetch |
 | `halyard-cache` | persistent mmap per-commit cache |
 | `halyard-changelog` | changelog styles, Release PR body, change-file grammar |

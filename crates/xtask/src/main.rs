@@ -20,6 +20,7 @@
 //! | `pgo` | PGO prototype steps for the release pipeline (§14.2) |
 //! | `check-docs-site` | Docs-site structure + link gate (M4.8, ADR-0048) |
 //! | `check-release` | The §12 composite distribution drift gate (M5.4, ADR-0052) |
+//! | `check-readme` | The documentation drift gate (README/doc quoted facts vs the tree) |
 
 mod bench;
 mod competitors;
@@ -30,6 +31,7 @@ mod genrepo;
 mod gitdiff;
 mod layers;
 mod perf;
+mod readme;
 mod release;
 mod replay;
 mod schema;
@@ -69,6 +71,7 @@ fn run(args: &[String]) -> Result<(), String> {
         "pgo" => bench::pgo(rest),
         "check-docs-site" => docs_site::check_docs_site(),
         "check-release" => release::check_release(),
+        "check-readme" => readme::check_readme(),
         "help" | "--help" | "-h" => {
             print_help();
             Ok(())
@@ -131,6 +134,7 @@ SUBCOMMANDS:
     bench-public [--dry]              measure the §14.1 scenario budgets (M2.6)
     pgo                               PGO generate/use prototype (M2.6b)
     check-docs-site                   docs-site structure + link gate (M4.8)
-    check-release                     the §12 distribution drift gate (M5.4, ADR-0052)"
+    check-release                     the §12 distribution drift gate (M5.4, ADR-0052)
+    check-readme                      the documentation drift gate (quoted facts vs the tree)"
     );
 }

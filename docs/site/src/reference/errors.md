@@ -36,7 +36,6 @@ surface (stable across releases), the page is the human one.
 | `2` | usage/config error |
 | `3` | plan has a pending release (for `check --exit-code`) |
 | `4` | partial publish (retryable) |
-| `5` | forge rate-limited (retryable) |
 
 ## The code table
 
@@ -105,7 +104,7 @@ repository path column names the page file to open.
 | `E-CLI-RELEASE` | **retired** — the live release shell reports tag/push rows through their engine codes (`E-GIT-*`, `E-FORGE-*`); no code emits this since M4.2b landed, kept for history | `docs/errors/E-CLI-RELEASE.md` |
 | `E-FORGE-AUTH` | forge credentials (M4.1a, §11.4; token + App modes since M4.1c) | `docs/errors/E-FORGE-AUTH.md` |
 | `E-FORGE-TRANSPORT` | Forge transport failure — connection, 5xx, unreadable response (M4.1b) | `docs/errors/E-FORGE-TRANSPORT.md` |
-| `E-FORGE-RATE-LIMIT` | forge throttling (M4.1a, exit code 5) | `docs/errors/E-FORGE-RATE-LIMIT.md` |
+| `E-FORGE-RATE-LIMIT` | forge throttling (M4.1a; retryable, reported as an application error) | `docs/errors/E-FORGE-RATE-LIMIT.md` |
 | `E-FORGE-CONFLICT` | forge CAS precondition (M4.1a, §11.2) | `docs/errors/E-FORGE-CONFLICT.md` |
 | `E-FORGE-REQUEST` | forge spec validation (M4.1a) | `docs/errors/E-FORGE-REQUEST.md` |
 | `E-FORGE-UNSUPPORTED` | forge capability decline (M4.1a) | `docs/errors/E-FORGE-UNSUPPORTED.md` |

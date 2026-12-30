@@ -171,6 +171,9 @@ jobs:
       # real render so a book that no longer builds cannot hide behind a
       # structurally valid tree.
       - run: cargo run -p xtask -- check-docs-site
+      # The documentation drift gate: quoted counts, crate tables, runnable
+      # commands, badges, MSRV and exit codes against the tree.
+      - run: cargo run -p xtask -- check-readme
       - uses: taiki-e/install-action@v2
         with:
           tool: mdbook

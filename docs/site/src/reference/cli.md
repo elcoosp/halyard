@@ -58,5 +58,5 @@ The `halyard` shell's wired commands. Every effect-carrying command supports
 
 Exit codes follow the error taxonomy: `0` ok / nothing to do, `1` generic
 failure, `2` usage/config, `3` plan has a pending release (for
-`check --exit-code`), `4` partial publish (retryable), `5` forge
-rate-limited (retryable) — see [Error codes](errors.md#exit-codes).
+`check --exit-code`), `4` partial publish (retryable) — see
+[Error codes](errors.md#exit-codes).

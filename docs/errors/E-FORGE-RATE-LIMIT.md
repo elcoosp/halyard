@@ -6,8 +6,8 @@ produces it through its failpoint harness)
 
 ## What it means
 
-The forge throttled the run. Retryable: §15.4 maps this code onto exit
-code 5 (forge rate-limited). Real adapters are expected to honour
+The forge throttled the run. Retryable: the run fails as an
+application error (exit code 1) carrying this stable code. Real adapters are expected to honour
 `Retry-After`, pace content-creating calls, and keep the run under the
 per-run call budget — the design goal is ≤ 2 REST calls on the update
 path (§11.5), so hitting this error usually means the budget was broken.
