@@ -195,9 +195,12 @@ pub fn extract_pr_number(subject: &[u8]) -> Option<u64> {
         return None;
     }
     let digits = trimmed.get(cursor + 2..digits_end).unwrap_or(&[]);
+    // GitHub numbers pull requests from 1: `(#0)` is not a PR reference
+    // (found by the parse_conventional fuzz target).
     std::str::from_utf8(digits)
         .ok()
         .and_then(|d| d.parse::<u64>().ok())
+        .filter(|number| *number > 0)
 }
 
 /// Subject grammar: `<type>[scope][!]: <description>`.

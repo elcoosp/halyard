@@ -99,7 +99,9 @@ fn trailing_pr_number_golden() {
     assert_eq!(trailing_pr_number(b"feat: grow (#x)"), None);
     assert_eq!(trailing_pr_number(b"feat: grow ( )"), None);
     assert_eq!(trailing_pr_number(b"feat: grow (#)"), None);
-    assert_eq!(trailing_pr_number(b"feat: grow (#00000)"), Some(0));
+    // PR numbers start at 1: `(#00000)` is not a PR reference (the
+    // parse_conventional fuzz target pinned this after a crash).
+    assert_eq!(trailing_pr_number(b"feat: grow (#00000)"), None);
     assert_eq!(trailing_pr_number(b""), None);
 }
 

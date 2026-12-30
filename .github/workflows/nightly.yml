@@ -155,7 +155,10 @@ jobs:
       # drift detector (HEAD must equal the pin) and belongs to the
       # corpus-replay smoke, not here — upstreams move daily and the
       # differential needs the pinned bytes, not today's HEAD.
-      - run: cargo run -p xtask -- corpus fetch --full
+      # A full clone of 15 upstreams hits a transient git disconnect now
+      # and then (vue failed with "early EOF" once); the second pass
+      # resumes — the fetch skips clones already at their pin.
+      - run: cargo run -p xtask -- corpus fetch --full || cargo run -p xtask -- corpus fetch --full
       # As-built: the differential suites are cargo test targets (the
       # `differential` xtask subcommand was never wired); tests skip
       # honestly when the ground-truth binary is absent.
