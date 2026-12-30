@@ -212,5 +212,8 @@ jobs:
       # rotating by day of year, covers every mutant over a week.
       - name: Mutate tonight's shard of halyard-core
         run: |
-          shard=$(( 10#$(date +%j) % 8 + 1 ))
+          # cargo-mutants shards are 0-indexed and require k < n: the eight
+          # slices are 0/8 .. 7/8 (8/8 is rejected), so the rotation is the
+          # day-of-year modulo 8 and covers every mutant over eight days.
+          shard=$(( 10#$(date +%j) % 8 ))
           cargo mutants --in-place --no-shuffle -p halyard-core --features ci-bundle --timeout 120 --shard "$shard/8"
