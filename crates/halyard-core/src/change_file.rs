@@ -124,6 +124,29 @@ mod tests {
     use super::*;
 
     #[test]
+    fn equal_bumps_keep_the_first_file_and_a_recorded_package_is_not_empty() {
+        let mut changes = ChangeFiles::new();
+        assert!(changes.is_empty(), "a fresh set names nothing");
+        changes.record(
+            ".halyard/changes/a.md",
+            [("app".to_owned(), Bump::Patch)],
+            "",
+        );
+        changes.record(
+            ".halyard/changes/b.md",
+            [("app".to_owned(), Bump::Patch)],
+            "",
+        );
+        let bump = changes.bump_of("app").expect("recorded");
+        assert_eq!(bump.bump, Bump::Patch);
+        assert_eq!(
+            bump.file, ".halyard/changes/a.md",
+            "an equal bump never replaces the first file"
+        );
+        assert!(!changes.is_empty(), "a recorded package is not empty");
+    }
+
+    #[test]
     fn record_keeps_the_strongest_bump_and_the_winning_file() {
         let mut changes = ChangeFiles::new();
         changes.record(

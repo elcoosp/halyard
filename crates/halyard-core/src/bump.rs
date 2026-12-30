@@ -223,6 +223,27 @@ mod tests {
     use super::*;
 
     #[test]
+    fn same_triple_matches_only_when_all_three_components_agree() {
+        let stable = Version::parse("1.2.3").expect("fixture version");
+        assert!(same_triple(
+            &Version::parse("1.2.3-rc.1").expect("fixture version"),
+            &stable
+        ));
+        assert!(!same_triple(
+            &Version::parse("1.2.4").expect("fixture version"),
+            &stable
+        ));
+        assert!(!same_triple(
+            &Version::parse("1.3.3").expect("fixture version"),
+            &stable
+        ));
+        assert!(!same_triple(
+            &Version::parse("2.2.3").expect("fixture version"),
+            &stable
+        ));
+    }
+
+    #[test]
     fn pre_major_remap_matches_documented_defaults() {
         let policy = PreMajorPolicy::CARGO_COMPATIBLE;
         assert_eq!(policy.remap(Bump::Major), Bump::Minor);
