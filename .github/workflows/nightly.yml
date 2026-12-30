@@ -209,7 +209,7 @@ jobs:
           tool: cargo-mutants
       # The whole crate did not fit the job's 90-minute budget (the
       # step was cancelled by the job timeout): one shard a night,
-      # rotating by day of year, covers every mutant over a week.
+      # rotating by day of year over 0/8..7/8, covers every mutant over eight days.
       - name: Mutate tonight's shard of halyard-core
         run: |
           # cargo-mutants shards are 0-indexed and require k < n: the eight
