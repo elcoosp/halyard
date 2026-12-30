@@ -148,6 +148,7 @@ fn changed_packages_carry_the_changed_reason() {
         .expect("the lone changed package is a row");
     assert_eq!(row.package, lone);
     assert_eq!(row.reason, AffectedReason::Changed);
+    assert!(!selection.is_empty(), "a non-empty selection is not empty");
 }
 
 #[test]

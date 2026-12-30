@@ -256,6 +256,14 @@ mod tests {
         spilled.clear(PkgId::new(200));
         assert_eq!(spilled, SmallBitset::new());
         assert!(spilled.is_empty());
+        // The first spilled id (INLINE_BITS) clears from the spill array.
+        spilled.set(PkgId::new(INLINE_BITS));
+        assert!(spilled.get(PkgId::new(INLINE_BITS)));
+        spilled.clear(PkgId::new(INLINE_BITS));
+        assert!(
+            !spilled.get(PkgId::new(INLINE_BITS)),
+            "a spill bit at the first spilled index clears"
+        );
     }
 
     #[test]
