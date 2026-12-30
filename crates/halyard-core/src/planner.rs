@@ -1554,3 +1554,33 @@ fn render_entry(
 fn zero_version() -> Version {
     Version::new(0, 0, 0)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unrewritable_errors_surface_the_rewriter_detail() {
+        let detail = crate::rewrite::VersionError::new(
+            "^0.1",
+            &Version::new(1, 0, 0),
+            crate::rewrite::UnrewritableReason::UpperBoundCrossed,
+        );
+        let err = PlanError::Unrewritable {
+            detail,
+            file: "Cargo.toml".to_owned(),
+            package: "core".to_owned(),
+        };
+        assert!(
+            std::error::Error::source(&err).is_some(),
+            "the rewriter detail is the structured cause"
+        );
+        let cycle = PlanError::Cycle {
+            rendered: "a -> a".to_owned(),
+        };
+        assert!(
+            std::error::Error::source(&cycle).is_none(),
+            "a rendered cycle carries no inner error"
+        );
+    }
+}

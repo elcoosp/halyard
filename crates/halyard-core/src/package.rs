@@ -510,72 +510,54 @@ impl TagTemplate {
 
 /// Renders placeholders that carry a concrete version.
 fn render_with_version(template: &str, name: &str, version: &Version, ecosystem: &str) -> String {
-    let bytes = template.as_bytes();
     let mut out = String::with_capacity(template.len() + 8);
-    let mut i = 0usize;
-    while i < bytes.len() {
-        if bytes.get(i) == Some(&b'{') {
-            let close = (i + 1..bytes.len()).find(|off| bytes.get(*off) == Some(&b'}'));
-            if let Some(close) = close {
-                let token = template.get(i + 1..close).unwrap_or_default();
-                match token {
-                    "name" => out.push_str(name),
-                    "version" => out.push_str(&version.to_string()),
-                    "major" => out.push_str(&version.major.to_string()),
-                    "minor" => out.push_str(&version.minor.to_string()),
-                    "patch" => out.push_str(&version.patch.to_string()),
-                    "ecosystem" => out.push_str(ecosystem),
-                    _ => {}
-                }
-                i = close + 1;
-                continue;
-            }
+    let mut rest = template;
+    while let Some((literal, after)) = rest.split_once('{') {
+        out.push_str(literal);
+        let Some((token, tail)) = after.split_once('}') else {
+            out.push('{');
+            out.push_str(after);
+            return out;
+        };
+        match token {
+            "name" => out.push_str(name),
+            "version" => out.push_str(&version.to_string()),
+            "major" => out.push_str(&version.major.to_string()),
+            "minor" => out.push_str(&version.minor.to_string()),
+            "patch" => out.push_str(&version.patch.to_string()),
+            "ecosystem" => out.push_str(ecosystem),
+            _ => {}
         }
-        let ch_len = template
-            .get(i..)
-            .and_then(|s| s.chars().next())
-            .map_or(1, char::len_utf8);
-        if let Some(chunk) = template.get(i..i + ch_len) {
-            out.push_str(chunk);
-        }
-        i += ch_len;
+        rest = tail;
     }
+    out.push_str(rest);
     out
 }
 
 /// Renders only `{name}`/`{ecosystem}`; other placeholders pass through
 /// untouched (used by [`TagTemplate::extract_version`]).
 fn render_static(template: &str, name: &str, ecosystem: &str) -> String {
-    let bytes = template.as_bytes();
     let mut out = String::with_capacity(template.len());
-    let mut i = 0usize;
-    while i < bytes.len() {
-        if bytes.get(i) == Some(&b'{') {
-            let close = (i + 1..bytes.len()).find(|off| bytes.get(*off) == Some(&b'}'));
-            if let Some(close) = close {
-                let token = template.get(i + 1..close).unwrap_or_default();
-                match token {
-                    "name" => out.push_str(name),
-                    "ecosystem" => out.push_str(ecosystem),
-                    other => {
-                        out.push('{');
-                        out.push_str(other);
-                        out.push('}');
-                    }
-                }
-                i = close + 1;
-                continue;
+    let mut rest = template;
+    while let Some((literal, after)) = rest.split_once('{') {
+        out.push_str(literal);
+        let Some((token, tail)) = after.split_once('}') else {
+            out.push('{');
+            out.push_str(after);
+            return out;
+        };
+        match token {
+            "name" => out.push_str(name),
+            "ecosystem" => out.push_str(ecosystem),
+            other => {
+                out.push('{');
+                out.push_str(other);
+                out.push('}');
             }
         }
-        let ch_len = template
-            .get(i..)
-            .and_then(|s| s.chars().next())
-            .map_or(1, char::len_utf8);
-        if let Some(chunk) = template.get(i..i + ch_len) {
-            out.push_str(chunk);
-        }
-        i += ch_len;
+        rest = tail;
     }
+    out.push_str(rest);
     out
 }
 
