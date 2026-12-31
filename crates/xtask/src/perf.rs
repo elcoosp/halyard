@@ -52,8 +52,55 @@ struct Measurements {
     measurement: Vec<Measurement>,
 }
 
+/// Host load1 above which the gate refuses to judge wall-clock numbers:
+/// a busy shared host makes every measurement meaningless (the crew rule
+/// is never to publish a loaded timing as a claim).
+const LOAD_THRESHOLD: f64 = 8.0;
+
+/// The 1-minute load average when the platform exposes it: Linux
+/// `/proc/loadavg`, macOS/BSD `sysctl -n vm.loadavg`. `None` when
+/// unreadable — the gate then runs rather than skipping on a guess.
+fn load_average_1() -> Option<f64> {
+    if let Ok(text) = std::fs::read_to_string("/proc/loadavg")
+        && let Some(load) = parse_loadavg(&text)
+    {
+        return Some(load);
+    }
+    let out = std::process::Command::new("sysctl")
+        .args(["-n", "vm.loadavg"])
+        .output()
+        .ok()?;
+    parse_loadavg(&String::from_utf8_lossy(&out.stdout))
+}
+
+/// The first number in a load-average line (`0.52 0.61 0.68` on Linux,
+/// `{ 1.23 1.45 1.67 }` on macOS).
+fn parse_loadavg(text: &str) -> Option<f64> {
+    text.split(|c: char| c == '{' || c == '}' || c.is_whitespace())
+        .find(|token| !token.is_empty())
+        .and_then(|token| token.replace(',', ".").parse::<f64>().ok())
+}
+
+/// The skip message when the host is too loaded to judge a timing.
+fn load_skip(load: f64) -> Option<String> {
+    if load >= LOAD_THRESHOLD {
+        Some(format!(
+            "perf-gate: skipped — host load1 {load:.2} >= {LOAD_THRESHOLD}: wall-clock timings \
+             are not comparable on a busy host; rerun when load1 < {LOAD_THRESHOLD}"
+        ))
+    } else {
+        None
+    }
+}
+
 /// Run the perf gate.
 pub fn perf_gate() -> Result<(), String> {
+    if let Some(load) = load_average_1()
+        && let Some(message) = load_skip(load)
+    {
+        println!("{message}");
+        return Ok(());
+    }
     let root = crate::schema::workspace_root()?;
     let budgets: Budgets = parse_toml(&root.join("bench/budgets.toml"))?;
     if budgets.budget.is_empty() {
@@ -118,6 +165,27 @@ mod tests {
     fn empty_budget_registry_parses() {
         let b: Budgets = toml::from_str("# empty\n").expect("empty budgets");
         assert!(b.budget.is_empty());
+    }
+
+    #[test]
+    fn load_average_lines_parse_both_formats() {
+        assert_eq!(parse_loadavg("0.52 0.61 0.68 1/512 12345"), Some(0.52));
+        assert_eq!(parse_loadavg("{ 9.75 8.10 6.40 }\n"), Some(9.75));
+        assert_eq!(
+            parse_loadavg("{ 9,75 8,10 6,40 }\n"),
+            Some(9.75),
+            "a comma decimal locale still parses"
+        );
+        assert_eq!(parse_loadavg(""), None);
+        assert_eq!(parse_loadavg("not a load"), None);
+    }
+
+    #[test]
+    fn a_loaded_host_skips_loudly_and_a_quiet_one_does_not() {
+        assert!(load_skip(8.0).is_some_and(|m| m.contains("skipped")));
+        assert!(load_skip(32.4).is_some(), "32.4 is over the threshold");
+        assert_eq!(load_skip(7.99), None);
+        assert_eq!(load_skip(0.0), None);
     }
 
     #[test]
