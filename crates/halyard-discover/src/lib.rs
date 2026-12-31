@@ -431,6 +431,7 @@ pub fn collect_ctx(
             continue;
         };
         let rel = rel.replace('\\', "/");
+        let lower = rel.to_ascii_lowercase();
         let is_manifest = rel == "Cargo.toml"
             || rel == "package.json"
             || rel == "pnpm-workspace.yaml"
@@ -466,9 +467,9 @@ pub fn collect_ctx(
             // M8 (ADR-0059): the nuget adapter owns the SDK-style
             // project-file grammar — `.csproj`, `.vbproj` and `.fsproj`
             // all join the walk.
-            || rel.ends_with(".csproj")
-            || rel.ends_with(".vbproj")
-            || rel.ends_with(".fsproj")
+            || lower.ends_with(".csproj")
+            || lower.ends_with(".vbproj")
+            || lower.ends_with(".fsproj")
             // M8 (ADR-0061): the rubygems adapter owns the `.gemspec`
             // grammar — every gemspec file joins the walk.
             || rel.ends_with(".gemspec")

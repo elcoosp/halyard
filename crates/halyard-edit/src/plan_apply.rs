@@ -397,9 +397,10 @@ fn adapter_for<'a>(
                     // M8 (ADR-0059): every SDK-style project file
                     // (`.csproj`, `.vbproj`, `.fsproj`) routes to the
                     // nuget adapter's semantic patch.
-                    (file.as_str().ends_with(".csproj")
-                        || file.as_str().ends_with(".vbproj")
-                        || file.as_str().ends_with(".fsproj"))
+                    let lower = file.as_str().to_ascii_lowercase();
+                    (lower.ends_with(".csproj")
+                        || lower.ends_with(".vbproj")
+                        || lower.ends_with(".fsproj"))
                     .then_some("nuget")
                 })
                 .or_else(|| {
@@ -518,6 +519,7 @@ mod tests {
             "src/app/App.csproj",
             "src/app/App.vbproj",
             "src/app/App.fsproj",
+            "src/app/App.VBproj",
         ] {
             let file = RelPath::new(path).expect("a valid rel path");
             let routed = adapter_for(&workspace, &file, &adapters);

@@ -1250,3 +1250,37 @@ fn sdk_style_vbproj_and_fsproj_projects_are_nuget_manifests() {
         .expect("the cross-language project reference is internal");
     assert_eq!(edge.name, "Lib", "the edge names the member identity");
 }
+
+/// A project file with an uppercase extension (`.VBproj`) is a manifest
+/// like any other, and a reference to it resolves to the member.
+#[test]
+fn an_uppercase_project_extension_is_a_manifest() {
+    const LIB_UPPER: &str = r#"<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <PackageVersion>2.0.0</PackageVersion>
+  </PropertyGroup>
+</Project>
+"#;
+    const APP: &str = r#"<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <PackageVersion>1.0.0</PackageVersion>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\lib\Upper.VBproj" />
+  </ItemGroup>
+</Project>
+"#;
+    let ctx = ctx_with(&[
+        ("src/lib/Upper.VBproj", LIB_UPPER),
+        ("src/app/App.csproj", APP),
+    ]);
+    let rows = NuGetAdapter::new().discover(&ctx).expect("discovery");
+    assert_eq!(rows.len(), 2, "both projects are rows");
+    let app = rows.first().expect("the app row");
+    let edge = app
+        .deps
+        .iter()
+        .find(|dep| dep.internal)
+        .expect("the reference resolves to the uppercase-extension member");
+    assert_eq!(edge.name, "Upper");
+}
