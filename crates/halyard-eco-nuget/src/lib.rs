@@ -57,6 +57,7 @@ use halyard_core::discover::{
 use halyard_core::package::{DepKind, Ecosystem, ManifestSite, RelPath, ReqSpec};
 use semver::Version;
 
+pub mod central;
 pub mod edit;
 pub mod grammar;
 // The §17 cell's publish argv arm (ADR-0059): the shell spawns, the
