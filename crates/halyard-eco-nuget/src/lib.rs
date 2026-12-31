@@ -477,9 +477,18 @@ fn package_reference_deps(
             continue;
         };
         // The row's own version text: `VersionOverride` (the CPM
-        // per-project escape hatch) wins over `Version`.
-        let own = row.version_override.as_ref().or(row.version.as_ref());
-        let central_row = if let (None, Some((path, props))) = (own, central) {
+        // per-project escape hatch) wins over `Version`. An unmodeled
+        // element-body child (conditioned or tainted) leaves the row's
+        // version indeterminate: no attribute or central fallback.
+        let shadowed = row.version_shadowed || row.version_override_shadowed;
+        let own = if shadowed {
+            None
+        } else {
+            row.version_override.as_ref().or(row.version.as_ref())
+        };
+        let central_row = if shadowed {
+            None
+        } else if let (None, Some((path, props))) = (own, central) {
             props
                 .version_of(&include.text)
                 .map(|version| (path, version))

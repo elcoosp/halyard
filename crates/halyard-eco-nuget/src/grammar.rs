@@ -94,6 +94,13 @@ pub struct PackageRef {
     /// The `VersionOverride` attribute (the per-project override of a
     /// central version row — the CPM escape hatch).
     pub version_override: Option<ValueField>,
+    /// The element-body `<Version>` child was seen but consumed
+    /// unmodeled (conditioned or tainted) — the row's version is
+    /// indeterminate, never the attribute or central fallback.
+    pub version_shadowed: bool,
+    /// The element-body `<VersionOverride>` child was seen but consumed
+    /// unmodeled (conditioned or tainted).
+    pub version_override_shadowed: bool,
 }
 
 /// One `<ProjectReference>` row.
@@ -464,6 +471,8 @@ impl<'a> Scanner<'a> {
                         include: None,
                         version: None,
                         version_override: None,
+                        version_shadowed: false,
+                        version_override_shadowed: false,
                     });
                 } else {
                     self.csproj.project_refs.push(ProjectRef { include: None });
@@ -675,6 +684,13 @@ impl<'a> Scanner<'a> {
                              may not apply at pack time)"
                         ),
                     });
+                    if let Some(row) = self.csproj.package_refs.last_mut() {
+                        if name == "Version" {
+                            row.version_shadowed = true;
+                        } else {
+                            row.version_override_shadowed = true;
+                        }
+                    }
                     return Capture::None;
                 }
                 if name == "Version" {
@@ -701,6 +717,8 @@ impl<'a> Scanner<'a> {
                 include: find_attr("Include"),
                 version: find_attr("Version"),
                 version_override: find_attr("VersionOverride"),
+                version_shadowed: false,
+                version_override_shadowed: false,
             }),
             Capture::ProjectRef => self.csproj.project_refs.push(ProjectRef {
                 include: find_attr("Include"),
@@ -722,10 +740,10 @@ impl<'a> Scanner<'a> {
             Capture::PackageRef => {
                 if let Some(row) = self.csproj.package_refs.last_mut() {
                     row.include = find_attr("Include");
-                    if row.version.is_none() {
+                    if row.version.is_none() && !row.version_shadowed {
                         row.version = find_attr("Version");
                     }
-                    if row.version_override.is_none() {
+                    if row.version_override.is_none() && !row.version_override_shadowed {
                         row.version_override = find_attr("VersionOverride");
                     }
                 }
@@ -807,13 +825,26 @@ impl<'a> Scanner<'a> {
             }
             Capture::PackageRefVersion | Capture::PackageRefOverride => {
                 let value = self.field_of(open)?;
-                if let Some(value) = value
-                    && let Some(row) = self.csproj.package_refs.last_mut()
-                {
-                    if open.capture == Capture::PackageRefVersion {
-                        row.version = Some(value);
-                    } else {
-                        row.version_override = Some(value);
+                if let Some(row) = self.csproj.package_refs.last_mut() {
+                    match value {
+                        Some(value) => {
+                            if open.capture == Capture::PackageRefVersion {
+                                row.version = Some(value);
+                            } else {
+                                row.version_override = Some(value);
+                            }
+                        }
+                        // A tainted value (a comment inside it) is
+                        // unmodeled: the slot stays indeterminate, never
+                        // the attribute fallback.
+                        None if open.tainted => {
+                            if open.capture == Capture::PackageRefVersion {
+                                row.version_shadowed = true;
+                            } else {
+                                row.version_override_shadowed = true;
+                            }
+                        }
+                        None => {}
                     }
                 }
             }

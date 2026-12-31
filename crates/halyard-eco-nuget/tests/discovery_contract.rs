@@ -1113,3 +1113,92 @@ fn an_element_body_version_resolves_like_the_attribute() {
     let end = usize::try_from(span.end).unwrap_or_default();
     assert_eq!(csproj.get(start..end), Some("13.0.7"));
 }
+
+// --- CPM slice 8 review: unmodeled element-body metadata shadows --------
+
+/// A tainted or conditioned element-body `<Version>`/`<VersionOverride>`
+/// leaves the row's version indeterminate: the attribute and the central
+/// row are never used as a fallback.
+#[test]
+fn an_unmodeled_element_body_metadata_shadows_the_row_version() {
+    let tainted_version = r#"<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <PackageId>Contoso.App</PackageId>
+    <PackageVersion>1.2.3</PackageVersion>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Newtonsoft.Json" Version="13.0.7">
+      <Version>13.0.9<!-- don't edit --></Version>
+    </PackageReference>
+  </ItemGroup>
+</Project>
+"#;
+    let ctx = ctx_with(&[("App.csproj", tainted_version)]);
+    let rows = NuGetAdapter::new().discover(&ctx).expect("discovery");
+    let app = rows.first().expect("the app row");
+    let dep = app
+        .deps
+        .iter()
+        .find(|dep| dep.name == "Newtonsoft.Json")
+        .expect("the reference row");
+    assert!(
+        dep.raw.is_empty(),
+        "the shadowed attribute is never reported"
+    );
+    assert!(dep.site.spans.is_empty(), "no edit site");
+
+    let tainted_override = r#"<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <PackageId>Contoso.App</PackageId>
+    <PackageVersion>1.2.3</PackageVersion>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Newtonsoft.Json">
+      <VersionOverride>13.0.9<!-- don't edit --></VersionOverride>
+    </PackageReference>
+  </ItemGroup>
+</Project>
+"#;
+    let ctx = ctx_with(&[
+        ("Directory.Packages.props", CENTRAL_PROPS),
+        ("App.csproj", tainted_override),
+    ]);
+    let rows = NuGetAdapter::new().discover(&ctx).expect("discovery");
+    let app = rows.first().expect("the app row");
+    let dep = app
+        .deps
+        .iter()
+        .find(|dep| dep.name == "Newtonsoft.Json")
+        .expect("the reference row");
+    assert!(
+        dep.raw.is_empty(),
+        "the central row is never the fallback for a shadowed override"
+    );
+    assert!(dep.site.spans.is_empty(), "no edit site");
+
+    let conditioned_override = r#"<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <PackageId>Contoso.App</PackageId>
+    <PackageVersion>1.2.3</PackageVersion>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Newtonsoft.Json" VersionOverride="1.1.1">
+      <VersionOverride Condition="'$(Configuration)' == 'Release'">2.0.0</VersionOverride>
+    </PackageReference>
+  </ItemGroup>
+</Project>
+"#;
+    let ctx = ctx_with(&[("App.csproj", conditioned_override)]);
+    let rows = NuGetAdapter::new().discover(&ctx).expect("discovery");
+    let app = rows.first().expect("the app row");
+    let dep = app
+        .deps
+        .iter()
+        .find(|dep| dep.name == "Newtonsoft.Json")
+        .expect("the reference row");
+    assert!(
+        dep.raw.is_empty(),
+        "a conditioned override shadows the attribute value"
+    );
+    assert!(dep.site.spans.is_empty(), "no edit site");
+}
