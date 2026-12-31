@@ -570,6 +570,130 @@ fn validate_gem_name(name: &str) -> Result<(), RegistryError> {
     }
 }
 
+/// The Maven Central repository client (the Maven/Gradle cell's probe
+/// arm, ADR-0058 continued): one GET per probe over the documented
+/// repository layout
+/// `GET https://repo1.maven.org/maven2/<group path>/<artifact>/<version>/<artifact>-<version>.pom`
+/// (verified live: `junit:junit:4.13.2` answers 200 at
+/// `junit/junit/4.13.2/junit-4.13.2.pom`; a missing artifact/version
+/// answers 404). The contract mirrors [`Nuget`]: `404` => not published,
+/// `200` => published, everything else fail-closed (`E-REG-*`).
+///
+/// The groupId is carried on the client (the publish router builds one
+/// per target from the manifest's declared group) — Maven's coordinate
+/// is the (group, artifact, version) triple, and the artifact is the
+/// package `name` the [`Registry`] trait receives.
+pub struct MavenCentral {
+    transport: Arc<dyn HttpTransport>,
+    repository_base: String,
+    group: String,
+}
+
+impl MavenCentral {
+    /// A client over `transport` probing the real Maven Central
+    /// repository for `group`.
+    #[must_use]
+    pub fn new(transport: Arc<dyn HttpTransport>, group: &str) -> Self {
+        Self::with_repository_base(transport, "https://repo1.maven.org/maven2", group)
+    }
+
+    /// A client probing a different repository base (contract tests,
+    /// private mirrors).
+    #[must_use]
+    pub fn with_repository_base(
+        transport: Arc<dyn HttpTransport>,
+        repository_base: &str,
+        group: &str,
+    ) -> Self {
+        Self {
+            transport,
+            repository_base: repository_base.trim_end_matches('/').to_owned(),
+            group: group.to_owned(),
+        }
+    }
+
+    /// The repository-path URL of `name` at `version` in `self.group`.
+    ///
+    /// # Errors
+    ///
+    /// [`RegistryError::Name`] when the group, artifact or version is
+    /// empty, carries whitespace or a path separator, or contains a
+    /// character outside the Maven coordinate grammar.
+    pub fn probe_url(&self, name: &str, version: &str) -> Result<String, RegistryError> {
+        validate_maven_coordinate(&self.group, "groupId")?;
+        validate_maven_coordinate(name, "artifactId")?;
+        validate_maven_version(version)?;
+        let group_path = self.group.replace('.', "/");
+        Ok(format!(
+            "{}/{}/{}/{}/{name}-{version}.pom",
+            self.repository_base, group_path, name, version
+        ))
+    }
+}
+
+impl Registry for MavenCentral {
+    fn published(&self, name: &str, version: &str) -> Result<bool, RegistryError> {
+        let url = self.probe_url(name, version)?;
+        let response = self.transport.execute(HttpRequest {
+            method: "GET",
+            url,
+            headers: Vec::new(),
+            body: None,
+        })?;
+        if response.status == 404 {
+            return Ok(false);
+        }
+        if response.status != 200 {
+            return Err(RegistryError::Protocol {
+                message: format!(
+                    "the Maven Central repository answered {} for {}:{name}:{version} \
+                     (expected 200 or 404)",
+                    response.status, self.group
+                ),
+            });
+        }
+        Ok(true)
+    }
+}
+
+/// Maven coordinate (groupId / artifactId) validation: ASCII letters,
+/// digits, `.`, `_` and `-`, non-empty — the repository path never
+/// carries whitespace or a separator.
+fn validate_maven_coordinate(value: &str, what: &str) -> Result<(), RegistryError> {
+    let valid = !value.is_empty()
+        && !value.chars().any(char::is_whitespace)
+        && value
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '_' || c == '-');
+    if valid {
+        Ok(())
+    } else {
+        Err(RegistryError::Name {
+            message: format!(
+                "{value:?} is not a valid Maven {what} (ASCII letters, digits, '.', '_' and \
+                 '-') — the probe never sends an invalid coordinate"
+            ),
+        })
+    }
+}
+
+/// Maven version validation: non-empty, no whitespace or path
+/// separator (the version is a URL path segment).
+fn validate_maven_version(version: &str) -> Result<(), RegistryError> {
+    let valid = !version.is_empty()
+        && !version.chars().any(char::is_whitespace)
+        && version
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-' | '+'));
+    if valid {
+        Ok(())
+    } else {
+        Err(RegistryError::Name {
+            message: format!("{version:?} is not a valid Maven version for the repository path"),
+        })
+    }
+}
+
 /// `NuGet` package-ID validation: ASCII letters/digits plus `.`, `-`,
 /// `_` — the characters the flat-container `LOWER_ID` path segment can
 /// carry; whitespace and empties never reach the wire.

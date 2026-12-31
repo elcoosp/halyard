@@ -128,6 +128,10 @@ pub struct GradleBuild {
     /// `dependencies { … }` block, in document order (ADR-0058
     /// continued).
     pub project_deps: Vec<ProjectDep>,
+    /// The LAST literal `group = …` assignment (the Maven coordinate
+    /// group, used by the publish probe's repository path). `None` when
+    /// no literal assignment exists.
+    pub group: Option<String>,
 }
 
 /// Parses the planning-relevant subset of `text` at the VERIFIED
@@ -191,6 +195,16 @@ pub fn parse_gradle_build(text: &str) -> Result<GradleBuild, GradleError> {
                     // never captured).
                     at = skip_string(bytes, at, byte, line)?;
                 }
+            }
+            b'g' if depth == 0 && is_group_word(bytes, at) => {
+                // The last `group = …` assignment wins (the Project
+                // setter's overwrite): a later non-literal clears the
+                // literal. Only a top-level assignment belongs to this
+                // project (`subprojects { … }` configures others).
+                let (value, advanced, advanced_line) = group_assignment(bytes, at, line)?;
+                line = advanced_line;
+                out.group = value;
+                at = advanced;
             }
             b'v' if is_version_word(bytes, at) => {
                 // The `version` identifier at a word boundary, not
@@ -268,6 +282,51 @@ fn is_version_word(bytes: &[u8], at: usize) -> bool {
         && is_ident_boundary(bytes.get(at.wrapping_sub(1)).copied())
         && bytes.get(at.wrapping_sub(1)).is_none_or(|&b| b != b'.')
         && is_ident_boundary(bytes.get(at + 7).copied())
+}
+
+/// Whether the `group` word sits at `at` (the boundary discipline:
+/// not preceded by `.` or an identifier byte, not followed by one).
+fn is_group_word(bytes: &[u8], at: usize) -> bool {
+    bytes.get(at..at + 5) == Some(b"group")
+        && is_ident_boundary(bytes.get(at.wrapping_sub(1)).copied())
+        && bytes.get(at.wrapping_sub(1)).is_none_or(|&b| b != b'.')
+        && is_ident_boundary(bytes.get(at + 5).copied())
+}
+
+/// The `group = <literal>` assignment (the coordinate group the publish
+/// probe's repository path needs): the literal value, or `None` for a
+/// non-literal right-hand side.
+fn group_assignment(
+    bytes: &[u8],
+    at: usize,
+    line: usize,
+) -> Result<(Option<String>, usize, usize), GradleError> {
+    let mut cursor = at + 5;
+    let mut line = line;
+    skip_ws(bytes, &mut cursor, &mut line);
+    if bytes.get(cursor) == Some(&b'=') {
+        cursor += 1;
+        skip_ws(bytes, &mut cursor, &mut line);
+        let (rhs, advanced) = parse_rhs(bytes, cursor, line)?;
+        // A literal must be the whole right-hand side: a concatenation
+        // (`'com.example' + '.sub'`) or any trailing expression is
+        // computed, not a literal coordinate.
+        let mut probe = advanced.0;
+        while matches!(bytes.get(probe), Some(b' ' | b'\t')) {
+            probe += 1;
+        }
+        let terminated = matches!(
+            bytes.get(probe),
+            None | Some(b'\n' | b'\r' | b';' | b'}' | b'/')
+        );
+        let value = match rhs {
+            VersionRhs::Literal { value, .. } if terminated => Some(value),
+            _ => None,
+        };
+        Ok((value, advanced.0, advanced.1))
+    } else {
+        Ok((None, at + 5, line))
+    }
 }
 
 /// Scans the identifier starting at `at` (the caller verified the

@@ -103,7 +103,7 @@ fn a_groovy_build_gradle_discovers_a_maven_row_with_the_literal_version() {
     assert_eq!(site.spans.len(), 1);
     let span = site.spans.first().expect("one span");
     assert_eq!((span.start, span.end), (start, end));
-    assert!(!row.publishable, "no gradle publish grammar exists yet");
+    assert!(row.publishable, "the gradle publish arm landed");
     assert!(
         row.deps.is_empty(),
         "no project(\":sub\") dependency grammar yet"

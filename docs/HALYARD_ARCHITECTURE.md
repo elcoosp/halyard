@@ -1589,9 +1589,11 @@ qualifying the directory-derived identity (`services/api/Dockerfile.dev`
 cell reads the inherited `version` project property from the nearest
 `gradle.properties` (edit site in the props file; the build file's own
 `version = …` wins) and ships the `mvn deploy` (dry: `package`) /
-`gradle publish` (dry: `--dry-run`) argv grammar — publishing stays the
-disabled shape until an exact Maven Central probe (which needs the
-groupId the package model does not carry) exists. The RubyGems cell
+`gradle publish` (dry: `--dry-run`) argv grammar plus the exact Maven
+Central probe (the group is resolved per target from the pom's
+project/parent groupId or the Gradle build file's literal `group = …`;
+the repository path is probed for 200/404), flipping Maven/Gradle rows
+to publishable. The RubyGems cell
 ships `gem build` / `gem push` (dry: build only), the `GEM_HOST_API_KEY`
 auth variable, the rubygems.org API v2 version probe, and flips
 `publishable = true`. Remaining corpus-lane replays for the Maven/

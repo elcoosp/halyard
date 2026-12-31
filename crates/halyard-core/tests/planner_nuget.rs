@@ -58,29 +58,10 @@ fn commit(suffix: u8, kind: &str) -> Option<RelevantCommit> {
 /// source, an edit site on the value span, `publishable = false` —
 /// ADR-0059's disabled publish posture).
 fn push_nuget_pkg(ws: &mut Workspace, name: &str, version: &str) -> Option<PkgId> {
-    let pkg = Package {
-        id: PkgId::FIRST,
-        name: ws.intern(name),
-        ecosystem: Ecosystem::Nuget,
-        root: RelPath::new("src/lib")?,
-        manifest: RelPath::new("src/lib/Lib.csproj")?,
-        version: Some(Version::parse(version).ok()?),
-        version_source: VersionSource::Local,
-        publishable: false,
-        deps: Vec::new(),
-        // The group default (`{name}-v{version}`) — the nuget adapter
-        // invents no nuget-specific tag shape.
-        tag_template: halyard_core::package::TagTemplate::independent_default(),
-        changelog: None,
-        version_site: Some(ManifestSite {
-            file: RelPath::new("src/lib/Lib.csproj")?,
-            spans: vec![halyard_core::package::Span { start: 40, end: 45 }],
-        }),
-        include: PathFilter::new(Vec::new(), Vec::new()),
-        group: GroupId::new(0),
-        facets: halyard_core::Facets::default(),
-    };
-    Some(ws.push_package(pkg))
+    // Each package gets its own manifest path (a distinct version site):
+    // two packages sharing one path would be a shared-site conflict.
+    let slug = name.replace('.', "-");
+    push_nuget_pkg_at(ws, name, version, &format!("src/{slug}/{slug}.csproj"))
 }
 
 /// Registers one manifest-versioned Cargo package (the control row: the
@@ -178,7 +159,7 @@ fn a_nuget_row_plans_with_the_disabled_publish_shape() -> Result<(), Box<dyn std
     let edit = plan
         .edits
         .iter()
-        .find(|edit| edit.file.as_str() == "src/lib/Lib.csproj")
+        .find(|edit| edit.file.as_str() == "src/Contoso-Lib/Contoso-Lib.csproj")
         .expect("the csproj edit is planned");
     assert_eq!(edit.patches.len(), 1, "one value patch");
     let patch = edit.patches.first().expect("one value patch");

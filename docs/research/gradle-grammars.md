@@ -152,9 +152,8 @@ gains the settings provenance in front of the directory chain.)*
   only semver-parseable literal values are canonical (planned with an
   edit site on the literal's inner-byte span); every other spelling is
   warned and unpublishable. Gradle publishing rides the Maven cell's
-  disabled shape (`maven-central`, `publishable = false`, no `gradle`
-  argv arm — the credential surface is `~/.gradle/gradle.properties` +
-  the `publishing` block, no documented env-var grammar).
+  publish arm (`gradle publish`, dry `--dry-run`; the credential surface
+  is the tool's own store — no documented env-var grammar).
 - **D4** — the identity chain: the containing directory's name → the
   manifest path (the `rootProject.name`/`include` grammar is the
   recorded-open remainder). Internal edges are none (the
@@ -285,12 +284,10 @@ way they govern `include`. The capture:
 - **D7** — the dependency edge is the top-level-block-only,
   leading-`:`-only, `PathOnly` shape of §7: internal when the path
   resolves to an include-proven member, warned-external otherwise.
-- **D8** — the publish posture is unchanged (D5): no `gradle` argv
-  arm exists (the credential surface is `~/.gradle/gradle.properties`
-  + the `publishing` block, no documented env-var grammar), rows stay
-  `publishable = false`, and the `gradle.properties` version site, the
-  `mvn deploy` argv arm and the corpus-lane replay stay the Maven/Gradle
-  cell's recorded-open remainders.
+- **D8** — the publish posture landed: the `gradle publish` / `mvn
+  deploy` argv arms and the Maven Central probe exist, rows are
+  publishable (see the 2026-12-31 update); the corpus-lane replay stays
+  the Maven/Gradle cell's recorded-open remainder.
 
 ## Update 2026-12-31 — the `gradle.properties` version site and the argv arms
 
@@ -310,5 +307,8 @@ form) and `gradle publish` (dry: the documented `-m, --dry-run` —
 *"Run the builds with all task actions disabled"*). No env-var auth
 grammar is documented for either tool (credentials live in
 `~/.m2/settings.xml` / `~/.gradle/gradle.properties`), so the auth seam
-stays absent; the rows keep the engine's disabled publish shape until
-an exact Maven Central probe exists.
+stays absent. The Maven Central probe is exact: the publish router
+resolves each target's group from its manifest (pom.xml project/parent
+groupId, or the Gradle build file's literal `group = …`) and probes the
+repository path `repo1.maven.org/maven2/<group path>/<artifact>/<version>/<artifact>-<version>.pom`
+(200 = published, 404 = not). Rows are publishable.

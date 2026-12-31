@@ -19,8 +19,8 @@ use std::time::Duration;
 
 use halyard_forge::transport::{HttpRequest, HttpResponse, MemoryTransport};
 use halyard_registry::{
-    CratesIo, Npm, Nuget, PyPi, Registry, RegistrySleeper, RubyGems, VisibilityPolicy,
-    wait_until_visible,
+    CratesIo, MavenCentral, Npm, Nuget, PyPi, Registry, RegistrySleeper, RubyGems,
+    VisibilityPolicy, wait_until_visible,
 };
 
 type BoxError = Box<dyn std::error::Error>;
@@ -413,4 +413,46 @@ fn rubygems_probe_invalid_names_never_reach_the_wire() {
     assert!(registry.published("", "1.0.0").is_err());
     assert!(registry.published("has space", "1.0.0").is_err());
     assert!(registry.published("rack/bad", "1.0.0").is_err());
+}
+
+#[test]
+fn maven_central_probe_hits_the_documented_repository_path() -> Result<(), BoxError> {
+    let transport = MemoryTransport::new();
+    transport.enqueue(response(200, "<project/>"));
+    let registry = MavenCentral::new(Arc::new(transport.clone()), "junit");
+    assert!(registry.published("junit", "4.13.2")?);
+    let sent: &[HttpRequest] = &transport.sent();
+    let sent = sent.first().ok_or("the probe sent one request")?;
+    assert_eq!(sent.method, "GET");
+    assert_eq!(
+        sent.url,
+        "https://repo1.maven.org/maven2/junit/junit/4.13.2/junit-4.13.2.pom"
+    );
+    Ok(())
+}
+
+#[test]
+fn maven_central_probe_encodes_a_dotted_group_path() -> Result<(), BoxError> {
+    let transport = MemoryTransport::new();
+    transport.enqueue(response(404, ""));
+    let registry = MavenCentral::new(Arc::new(transport.clone()), "org.example.lib");
+    assert!(!registry.published("core", "1.0.0")?);
+    let sent: &[HttpRequest] = &transport.sent();
+    let sent = sent.first().ok_or("the probe sent one request")?;
+    assert_eq!(
+        sent.url,
+        "https://repo1.maven.org/maven2/org/example/lib/core/1.0.0/core-1.0.0.pom"
+    );
+    Ok(())
+}
+
+#[test]
+fn maven_central_probe_invalid_coordinates_never_reach_the_wire() {
+    let transport = MemoryTransport::new();
+    let registry = MavenCentral::new(Arc::new(transport), "org.example");
+    assert!(registry.published("", "1.0.0").is_err());
+    assert!(registry.published("has space", "1.0.0").is_err());
+    assert!(registry.published("core", "1.0.0/bad").is_err());
+    let bad_group = MavenCentral::new(Arc::new(MemoryTransport::new()), "org..bad/");
+    assert!(bad_group.published("core", "1.0.0").is_err());
 }

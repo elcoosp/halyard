@@ -1454,13 +1454,12 @@ fn build_maven_workspace(label: &str) -> Result<GitFixture, BoxError> {
     Ok(fx)
 }
 
-/// The dry forecast for a maven workspace: zero publish targets, the
-/// member recorded as a `publish_disabled` skip (the row's publish
-/// decision carries the engine's disabled shape — `registry` names the
-/// canonical maven-central, `enabled` is false until the argv arm
-/// lands), and a successful offline run.
+/// The dry forecast for a maven workspace (the Maven/Gradle cell's argv
+/// arm + Maven Central probe, ADR-0058 continued): the member forecasts
+/// as a maven target and the spawn runs the documented packaging half
+/// through the PATH shim — no `publish_disabled` skip remains.
 #[test]
-fn publish_dry_records_disabled_for_a_maven_workspace() -> Result<(), BoxError> {
+fn publish_dry_forecasts_for_a_maven_workspace() -> Result<(), BoxError> {
     let mut fx = build_maven_workspace("maven-dry")?;
     fx.commit_with(&CommitSpec::files(
         vec![(
@@ -1469,11 +1468,17 @@ fn publish_dry_records_disabled_for_a_maven_workspace() -> Result<(), BoxError> 
         )],
         "chore: enable publishing",
     ))?;
+    let shim = {
+        let dir = fixture_dir("maven-dry-shim")?;
+        write_shim(&dir, "mvn")?;
+        dir
+    };
+    let log = fixture_dir("maven-dry-log")?.join("argv.log");
     let (out, text) = halyard_env(
         fx.root(),
         &["publish", "--dry", "--format", "json"],
-        None,
-        None,
+        Some(&shim),
+        Some(&log),
     )?;
     assert!(out.status.success(), "the maven forecast succeeded: {text}");
     let value: serde_json::Value = serde_json::from_str(
@@ -1483,23 +1488,107 @@ fn publish_dry_records_disabled_for_a_maven_workspace() -> Result<(), BoxError> 
     .map_err(|e| format!("the report is JSON: {e}\n{text}"))?;
     assert_eq!(
         value.get("targets").and_then(serde_json::Value::as_u64),
-        Some(0),
-        "zero publish targets: {text}"
+        Some(1),
+        "the maven target forecasts: {text}"
     );
-    let skips = value
-        .get("not_targets")
+    let rows = value
+        .get("rows")
         .and_then(serde_json::Value::as_array)
-        .ok_or("not_targets is an array")?;
-    let member = skips
+        .ok_or("rows is an array")?;
+    let row = rows
         .iter()
         .find(|row| {
             row.get("package").and_then(serde_json::Value::as_str) == Some("halyard-mvn-api")
         })
-        .ok_or("the maven release is recorded as a skip")?;
+        .ok_or("the maven release forecasts")?;
     assert_eq!(
-        member.get("reason").and_then(serde_json::Value::as_str),
-        Some("publish_disabled"),
-        "the disabled-shape skip reason: {text}"
+        row.pointer("/outcome/kind")
+            .and_then(serde_json::Value::as_str),
+        Some("forecast"),
+        "the forecast outcome: {row}"
+    );
+    let recorded = std::fs::read_to_string(&log).unwrap_or_default();
+    assert!(
+        recorded.contains("package"),
+        "the package half ran: {recorded}"
+    );
+    assert!(
+        !recorded.contains("deploy"),
+        "deploy never runs in a forecast: {recorded}"
+    );
+    Ok(())
+}
+
+/// The dry forecast for a Gradle workspace with publishing enabled: the
+/// target routes through the per-package Maven Central probe (the
+/// build file's literal `group = …`) and spawns `gradle publish
+/// --dry-run` through the PATH shim.
+#[test]
+fn publish_dry_forecasts_for_a_gradle_workspace() -> Result<(), BoxError> {
+    let dir = fixture_dir("gradle-pub-dry")?;
+    let mut fx = GitFixture::init_in(&dir)?;
+    fx.commit_with(&CommitSpec::files(
+        vec![
+            (
+                "app/build.gradle".to_owned(),
+                concat!(
+                    "plugins {\n",
+                    "    id 'java'\n",
+                    "    id 'maven-publish'\n",
+                    "}\n",
+                    "group = 'com.example.demo'\n",
+                    "version = '1.0.0'\n",
+                )
+                .to_owned(),
+            ),
+            (
+                "halyard.toml".to_owned(),
+                "[publish]\nenabled = true\n".to_owned(),
+            ),
+        ],
+        "chore: scaffold gradle publish workspace",
+    ))?;
+    fx.commit_with(&CommitSpec::files(
+        vec![(
+            "app/src/main/java/App.java".to_owned(),
+            "// the app changes\n".to_owned(),
+        )],
+        "feat: the app changes",
+    ))?;
+    let shim = {
+        let dir = fixture_dir("gradle-pub-dry-shim")?;
+        write_shim(&dir, "gradle")?;
+        dir
+    };
+    let log = fixture_dir("gradle-pub-dry-log")?.join("argv.log");
+    let (out, text) = halyard_env(
+        fx.root(),
+        &["publish", "--dry", "--format", "json"],
+        Some(&shim),
+        Some(&log),
+    )?;
+    assert!(
+        out.status.success(),
+        "the gradle forecast succeeded: {text}"
+    );
+    let value: serde_json::Value = serde_json::from_str(
+        text.trim_start_matches(char::is_whitespace)
+            .trim_start_matches(|c: char| c != '{'),
+    )
+    .map_err(|e| format!("the report is JSON: {e}\n{text}"))?;
+    assert_eq!(
+        value.get("targets").and_then(serde_json::Value::as_u64),
+        Some(1),
+        "the gradle target forecasts: {text}"
+    );
+    let recorded = std::fs::read_to_string(&log).unwrap_or_default();
+    assert!(
+        recorded.contains("publish"),
+        "the publish task ran: {recorded}"
+    );
+    assert!(
+        recorded.contains("--dry-run"),
+        "the documented dry flag rode: {recorded}"
     );
     Ok(())
 }

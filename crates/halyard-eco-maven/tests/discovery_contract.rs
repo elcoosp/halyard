@@ -102,7 +102,7 @@ fn the_maven_multi_module_workspace_discovers_rows_with_parent_inheritance() {
     assert_eq!(root.version_source, RawVersionSource::Local);
     let site = root.version_site.as_ref().expect("root own version site");
     assert_eq!(site.file.as_str(), "pom.xml");
-    assert!(!root.publishable, "no maven publish grammar exists yet");
+    assert!(root.publishable, "the mvn publish arm landed");
 
     let api = rows.get(1).expect("the api row");
     assert_eq!(api.name, "halyard-demo-api");

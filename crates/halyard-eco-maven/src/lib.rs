@@ -30,9 +30,10 @@
 //! orphan-manifest posture).
 //!
 //! Internal edges are the coordinate-proven ones: a `<dependency>` whose
-//! (groupId, artifactId) pair names a discovered member. Maven Central
-//! publishing carries no argv grammar yet — rows carry
-//! `publishable = false` (the engine's disabled shape; ADR-0058 D5).
+//! (groupId, artifactId) pair names a discovered member. Maven
+//! publishing rides the `mvn deploy` / `gradle publish` argv tables and
+//! the Maven Central repository-path probe (ADR-0058 continued); rows
+//! are publishable.
 
 use halyard_core::EcosystemAdapter;
 use halyard_core::discover::{
@@ -74,6 +75,53 @@ pub fn manifest_version(bytes: &[u8]) -> Option<String> {
     let pom = grammar::parse_pom(text, "pom.xml").ok()?;
     let version = pom.version?;
     Version::parse(&version.text).ok().map(|_| version.text)
+}
+
+/// The Maven Central coordinates (group, artifact) of one publish
+/// target's manifest — the publish probe's repository-path input.
+/// `pom.xml`: the project's own `<groupId>` (falling back to the
+/// parent's) and `<artifactId>`; a Gradle build file: its literal
+/// `group = …` assignment plus the target's package name (the
+/// artifactId). Fails closed when the manifest cannot be read or the
+/// group is not a literal.
+///
+/// # Errors
+///
+/// A human-readable reason the coordinates cannot be resolved.
+pub fn publish_coordinates(
+    manifest_path: &str,
+    bytes: &[u8],
+    package: &str,
+) -> Result<(String, String), String> {
+    let text =
+        std::str::from_utf8(bytes).map_err(|_| format!("{manifest_path} is not valid UTF-8"))?;
+    if manifest_path.ends_with("pom.xml") {
+        let pom = grammar::parse_pom(text, manifest_path)
+            .map_err(|error| format!("{manifest_path}: {error}"))?;
+        let group = pom
+            .group_id
+            .or_else(|| pom.parent.as_ref().map(|parent| parent.group_id.clone()))
+            .ok_or_else(|| format!("{manifest_path} carries no groupId (and no parent groupId)"))?;
+        let artifact = pom.artifact_id.unwrap_or_else(|| package.to_owned());
+        Ok((group, artifact))
+    } else if manifest_path.ends_with("build.gradle") || manifest_path.ends_with("build.gradle.kts")
+    {
+        if package == "build.gradle" || package == "build.gradle.kts" {
+            return Err(format!(
+                "{manifest_path}: the root Gradle project's name defaults to the checkout \
+                 directory's name, which the committed tree cannot know — declare \
+                 settings.gradle rootProject.name so the artifact id is known"
+            ));
+        }
+        let build = gradle::parse_gradle_build(text)
+            .map_err(|error| format!("{manifest_path}: {error}"))?;
+        let group = build
+            .group
+            .ok_or_else(|| format!("{manifest_path} carries no literal `group = …` assignment"))?;
+        Ok((group, package.to_owned()))
+    } else {
+        Err(format!("{manifest_path} is not a maven or gradle manifest"))
+    }
 }
 
 impl EcosystemAdapter for MavenAdapter {
@@ -677,7 +725,9 @@ fn gradle_row(
         // Gradle cell keeps the engine's disabled publish shape until
         // an exact Maven Central probe exists (Central's path needs the
         // groupId the package model does not carry).
-        publishable: false,
+        // The `gradle publish` argv arm and its Maven Central probe
+        // landed: release rows publish through the maven registry.
+        publishable: true,
         deps: Vec::new(),
         tag_template: None,
         changelog: None,
@@ -1270,7 +1320,7 @@ fn row(
         // ADR-0058 D5: no Maven publish grammar exists (no `mvn` argv
         // arm, no registry probe, no auth arm) — the row versions and
         // tags, and the publish engine records the disabled shape.
-        publishable: false,
+        publishable: true,
         deps,
         tag_template: None,
         changelog: None,

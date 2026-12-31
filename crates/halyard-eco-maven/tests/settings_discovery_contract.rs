@@ -104,11 +104,7 @@ fn a_settings_file_names_the_root_and_the_included_members() {
         "a nested include path names its last element"
     );
     for row in &rows {
-        assert!(
-            !row.publishable,
-            "the disabled publish shape is unchanged for {}",
-            row.name
-        );
+        assert!(row.publishable, "the publish arm landed for {}", row.name);
     }
 }
 

@@ -20,7 +20,7 @@ use halyard_publish::{
     AuthOutcome, PublishAuth, PublishEffect, PublishError, PublishTarget, TargetRouter,
     scrub_secrets,
 };
-use halyard_registry::{CratesIo, Npm, Nuget, PyPi, RegistrySleeper, RubyGems};
+use halyard_registry::{CratesIo, MavenCentral, Npm, Nuget, PyPi, RegistrySleeper, RubyGems};
 
 /// The production spawn effect: `dry` selects the tool's documented
 /// dry form (`cargo publish --dry-run --offline` / `pnpm publish
@@ -346,6 +346,7 @@ pub fn publish_router(
             || name == "pypi"
             || name == "nuget.org"
             || name == "rubygems.org"
+            || name == "maven-central"
         {
             continue;
         }
@@ -407,6 +408,51 @@ pub fn publish_router(
                 });
             }
         }
+    }
+    router = route_maven_targets(router, repo_root, targets, &transport)?;
+    Ok(router)
+}
+
+/// The Maven/Gradle per-target probe registration: Maven Central's
+/// repository path needs the groupId the package model does not carry,
+/// so each target's manifest supplies its coordinates (pom.xml's
+/// project/parent groupId + artifactId; a Gradle build file's literal
+/// `group = …` + the package name). A target whose coordinates cannot
+/// be resolved refuses the run closed.
+fn route_maven_targets(
+    mut router: TargetRouter,
+    repo_root: &Path,
+    targets: &[PublishTarget],
+    transport: &Arc<dyn halyard_forge::transport::HttpTransport>,
+) -> Result<TargetRouter, PublishError> {
+    // The Maven/Gradle side routes per package (the npm override shape):
+    // Maven Central's repository path needs the groupId the package model
+    // does not carry, so each target's manifest supplies its coordinates
+    // (pom.xml's project/parent groupId + artifactId; a Gradle build
+    // file's literal `group = …` + the package name). A target whose
+    // coordinates cannot be resolved refuses the run closed.
+    let mut maven_targets: Vec<&PublishTarget> = targets
+        .iter()
+        .filter(|target| target.ecosystem == "maven")
+        .collect();
+    maven_targets.sort_unstable_by(|a, b| a.package.cmp(&b.package));
+    for target in maven_targets {
+        let path = join_repo_relative(repo_root, &target.manifest);
+        let bytes = std::fs::read(&path).map_err(|error| PublishError::Registry {
+            registry: target.registry.clone(),
+            message: format!(
+                "cannot read {} for the Maven Central probe: {error} (package {})",
+                target.manifest, target.package
+            ),
+        })?;
+        let (group, _artifact) =
+            halyard_eco_maven::publish_coordinates(&target.manifest, &bytes, &target.package)
+                .map_err(|message| PublishError::Registry {
+                    registry: target.registry.clone(),
+                    message: format!("{message} (package {})", target.package),
+                })?;
+        let client = MavenCentral::new(Arc::clone(transport), &group);
+        router = router.with_override(&target.registry, &target.package, Arc::new(client));
     }
     Ok(router)
 }
