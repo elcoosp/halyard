@@ -18,7 +18,10 @@
 //! editable slots are the `<PackageVersion>` rows' version texts —
 //! exactly the spans discovery puts on a version-less
 //! `<PackageReference>` row's site — so a central bump lands in the
-//! props file and the project files keep their bytes.
+//! props file and the project files keep their bytes. A
+//! `<PackageReference Version="...">` attribute is the other dependency
+//! pin the planner rewrites when the member bumps (CPM slice 4), so it
+//! is an editable slot too.
 //!
 //! A project carrying only the `VersionPrefix`/`VersionSuffix`
 //! composite has no slot at all (the composite is evaluation semantics
@@ -63,22 +66,20 @@ pub fn edit_versions(
         file: file_string.clone(),
         message: error.to_string(),
     })?;
-    // The editable slot: the element pack consumes — `PackageVersion`
-    // when present, else `Version` (the documented resolution).
-    let slot = csproj
-        .package_version
-        .as_ref()
-        .or(csproj.version.as_ref())
-        .map(|field| field.span);
+    // The editable slots: the element pack consumes — `PackageVersion`
+    // when present, else `Version` (the documented resolution) — and
+    // every `<PackageReference Version="...">` attribute, the dependency
+    // pin the planner rewrites when the member bumps.
+    let mut targets = Vec::with_capacity(patches.len());
     for patch in patches {
-        let matches = slot.is_some_and(|span| span.start == patch.start && span.end == patch.end);
-        if !matches {
+        let Some(slot) = slot_of(&csproj, patch) else {
             return Err(EditFailure::SpanMismatch {
                 file: file_string.clone(),
                 start: patch.start,
                 end: patch.end,
             });
-        }
+        };
+        targets.push((slot, patch));
     }
     let (out, applied, skipped) = splice(&file_string, content, patches)?;
     // The read-back verify (§9.1): the re-parsed project carries the
@@ -92,23 +93,25 @@ pub fn edit_versions(
             file: file_string.clone(),
             message: format!("read-back re-parse failed: {error}"),
         })?;
-    for patch in patches {
-        let carries = reparsed
-            .package_version
-            .as_ref()
-            .or(reparsed.version.as_ref())
-            .is_some_and(|field| field.text == patch.text);
+    for (slot, patch) in targets {
+        let carries = match slot {
+            Slot::Pack => reparsed
+                .package_version
+                .as_ref()
+                .or(reparsed.version.as_ref())
+                .is_some_and(|field| field.text == patch.text),
+            Slot::Reference(index) => reparsed
+                .package_refs
+                .get(index)
+                .and_then(|row| row.version.as_ref())
+                .is_some_and(|field| field.text == patch.text),
+        };
         if !carries {
             return Err(EditFailure::Parse {
                 file: file_string.clone(),
                 message: format!(
-                    "read-back verify: the project carries {:?} after the patch, expected \
-                     {:?} — nothing was mutated",
-                    reparsed
-                        .package_version
-                        .as_ref()
-                        .or(reparsed.version.as_ref())
-                        .map(|field| field.text.as_str()),
+                    "read-back verify: the project does not carry {:?} at the patched slot \
+                     after the patch — nothing was mutated",
                     patch.text
                 ),
             });
@@ -119,6 +122,36 @@ pub fn edit_versions(
         applied,
         skipped,
     })
+}
+
+/// One editable slot of a project file.
+enum Slot {
+    /// The pack version (`PackageVersion`, else `Version`).
+    Pack,
+    /// The `Version` attribute of the `PackageReference` row at this
+    /// index.
+    Reference(usize),
+}
+
+/// Maps one patch span onto its editable slot.
+fn slot_of(csproj: &grammar::Csproj, patch: &PlanPatch) -> Option<Slot> {
+    let pack = csproj
+        .package_version
+        .as_ref()
+        .or(csproj.version.as_ref())
+        .map(|field| field.span);
+    if pack.is_some_and(|span| span.start == patch.start && span.end == patch.end) {
+        return Some(Slot::Pack);
+    }
+    csproj
+        .package_refs
+        .iter()
+        .position(|row| {
+            row.version
+                .as_ref()
+                .is_some_and(|field| field.span.start == patch.start && field.span.end == patch.end)
+        })
+        .map(Slot::Reference)
 }
 
 /// The central props edit (CPM slice 3): each patch span must land on a

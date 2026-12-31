@@ -247,3 +247,60 @@ fn a_patch_aimed_at_a_commented_row_refuses() {
         .expect_err("refuses");
     assert_eq!(err.code(), "E-EDIT-PATCHES");
 }
+
+// --- CPM slice 4: package-reference version attributes ---------------
+
+const APP_WITH_REF: &str = r#"<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <PackageId>Contoso.App</PackageId>
+    <PackageVersion>1.0.0</PackageVersion>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Contoso.Lib" Version="1.2.3" />
+    <PackageReference Include="Newtonsoft.Json" Version="13.0.3" />
+  </ItemGroup>
+</Project>
+"#;
+
+/// The `<PackageReference Version="...">` attribute is an editable slot
+/// (the dependency pin the planner rewrites when the member bumps); the
+/// markup around it never moves.
+#[test]
+fn a_package_reference_version_attribute_swaps_in_place() {
+    let file = RelPath::new("src/app/App.csproj").expect("fixture path");
+    let patches = [patch(APP_WITH_REF, "1.2.3", "1.3.0")];
+    let out = NuGetAdapter::new()
+        .edit_versions(&file, APP_WITH_REF.as_bytes(), &patches)
+        .expect("applies");
+    assert_eq!((out.applied, out.skipped), (1, 0));
+    assert_eq!(
+        String::from_utf8(out.content.clone()).expect("utf-8"),
+        APP_WITH_REF.replace(
+            "Include=\"Contoso.Lib\" Version=\"1.2.3\"",
+            "Include=\"Contoso.Lib\" Version=\"1.3.0\""
+        )
+    );
+    let second = NuGetAdapter::new()
+        .edit_versions(&file, &out.content, &patches)
+        .expect("second apply");
+    assert_eq!((second.applied, second.skipped), (0, 1), "idempotent");
+    assert_eq!(second.content, out.content);
+}
+
+/// A patch at the wrong row still refuses (the slot check did not
+/// loosen into "any version text").
+#[test]
+fn a_patch_at_another_reference_row_refuses() {
+    let file = RelPath::new("src/app/App.csproj").expect("fixture path");
+    let patches = [patch(APP_WITH_REF, "13.0.3", "13.0.4")];
+    let out = NuGetAdapter::new()
+        .edit_versions(&file, APP_WITH_REF.as_bytes(), &patches)
+        .expect("applies");
+    assert_eq!((out.applied, out.skipped), (1, 0));
+
+    let patches = [patch(APP_WITH_REF, "Newtonsoft.Json", "Newtonsoft.Json2")];
+    let err = NuGetAdapter::new()
+        .edit_versions(&file, APP_WITH_REF.as_bytes(), &patches)
+        .expect_err("refuses");
+    assert_eq!(err.code(), "E-EDIT-PATCHES");
+}
