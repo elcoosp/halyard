@@ -925,3 +925,27 @@ fn a_package_reference_naming_a_member_is_the_internal_edge() {
         .expect("the registry reference");
     assert!(!external.internal, "a non-member reference stays external");
 }
+
+/// A `Directory.Packages.props` that is not UTF-8 (`MSBuild` also reads
+/// UTF-16 props) is consumed unmodeled: it never fails discovery for the
+/// whole repository, and no central row is borrowed from it.
+#[test]
+fn a_non_utf8_central_props_file_is_consumed_unmodeled() {
+    let mut ctx = DiscoverCtx::new();
+    assert!(ctx.insert_file(
+        "Directory.Packages.props",
+        vec![0xff, 0xfe, b'<', b'P', b'r', b'o', b'j']
+    ));
+    assert!(ctx.insert_file("App.csproj", CENTRAL_APP_CSPROJ.as_bytes().to_vec()));
+    let rows = NuGetAdapter::new()
+        .discover(&ctx)
+        .expect("a non-UTF-8 props file never fails discovery");
+    let app = rows.first().expect("the app row");
+    let dep = app
+        .deps
+        .iter()
+        .find(|dep| dep.name == "Newtonsoft.Json")
+        .expect("the versionless reference");
+    assert!(dep.raw.is_empty(), "no row is read from a non-UTF-8 file");
+    assert!(dep.site.spans.is_empty(), "no edit site");
+}

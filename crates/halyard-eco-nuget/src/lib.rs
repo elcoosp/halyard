@@ -144,7 +144,9 @@ impl EcosystemAdapter for NuGetAdapter {
         // project resolves its nearest one walking up its directory
         // (the NuGet scope rule), and only a version-less
         // `<PackageReference>` row under `ManagePackageVersionsCentrally`
-        // borrows the row's version.
+        // borrows the row's version. A props file that is not UTF-8
+        // (MSBuild also reads UTF-16 props) is consumed unmodeled — it
+        // never fails discovery for the whole repository.
         let mut central: std::collections::BTreeMap<String, central::CentralProps> =
             std::collections::BTreeMap::new();
         for path in ctx.tree().filter(|path| {
@@ -154,7 +156,9 @@ impl EcosystemAdapter for NuGetAdapter {
                 path: path.to_owned(),
                 message: "the central props file left the committed tree mid-discovery".to_owned(),
             })?;
-            let text = utf8(bytes, path)?;
+            let Ok(text) = std::str::from_utf8(bytes) else {
+                continue;
+            };
             central.insert(path.to_owned(), central::parse_central_props(text));
         }
 
