@@ -129,3 +129,15 @@ The resume/visibility probe uses the documented RubyGems.org API v2
 version endpoint `GET https://rubygems.org/api/v2/rubygems/<name>/versions/<version>.json`
 (verified live: 200 for an existing version, 404 for a missing gem or
 version).
+
+## Update 2027-01-01 — the positional `Gem::Specification.new` form
+
+The specification reference documents the constructor as
+`Gem::Specification.new(name, version)`. A real gemspec
+(`sinatra/sinatra`) uses it with a literal name and a non-literal
+version (`Gem::Specification.new 'sinatra', version do |s|`). The
+scanner now accepts simple positional arguments before the block: a
+literal first argument is the identity, a literal second argument is
+the version row (with its span), and a non-literal second argument is
+warned `non-canonical-version` (unpublishable, never rewritten) rather
+than failing discovery.

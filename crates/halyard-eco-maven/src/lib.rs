@@ -285,10 +285,11 @@ fn gradle_rows(ctx: &DiscoverCtx) -> Result<Vec<RawPackage>, DiscoverError> {
     let manifests: Vec<String> = ctx
         .tree()
         .filter(|path| {
-            **path == *"build.gradle"
-                || path.ends_with("/build.gradle")
-                || **path == *"build.gradle.kts"
-                || path.ends_with("/build.gradle.kts")
+            !path.split('/').any(|component| component == "buildSrc")
+                && (**path == *"build.gradle"
+                    || path.ends_with("/build.gradle")
+                    || **path == *"build.gradle.kts"
+                    || path.ends_with("/build.gradle.kts"))
         })
         .map(std::borrow::ToOwned::to_owned)
         .collect();

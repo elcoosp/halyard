@@ -312,3 +312,10 @@ resolves each target's group from its manifest (pom.xml project/parent
 groupId, or the Gradle build file's literal `group = …`) and probes the
 repository path `repo1.maven.org/maven2/<group path>/<artifact>/<version>/<artifact>-<version>.pom`
 (200 = published, 404 = not). Rows are publishable.
+
+## Update 2027-01-01 — `buildSrc` exclusion
+
+`buildSrc` is Gradle's build-logic directory, not a published project.
+The discovery walk and the adapter now exclude any path carrying a
+`buildSrc` component (a real multi-project repo, `mockk/mockk`, had its
+`buildSrc/build.gradle.kts` discovered as a package row).

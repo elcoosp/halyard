@@ -434,3 +434,117 @@ fn a_directory_without_gemspecs_discovers_no_rows() {
     let rows = RubyGemsAdapter::new().discover(&ctx).expect("discovers");
     assert_empty(&rows);
 }
+
+/// The documented two-argument constructor form
+/// (`Gem::Specification.new 'sinatra', version do |s|`, sinatra-shaped):
+/// the literal name positional argument is the identity and a non-literal
+/// version argument is warned, not a parse failure.
+#[test]
+fn a_positional_constructor_gemspec_discovers_with_a_warned_version() {
+    let gemspec = concat!(
+        "# frozen_string_literal: true\n",
+        "version = File.read(File.expand_path('VERSION', __dir__)).strip\n",
+        "Gem::Specification.new 'sinatra', version do |s|\n",
+        "  s.summary = 'a web framework'\n",
+        "  s.authors = ['Blake']\n",
+        "end\n",
+    );
+    let ctx = ctx_with(&[("sinatra.gemspec", gemspec)]);
+    let rows = RubyGemsAdapter::new().discover(&ctx).expect("discovery");
+    assert_eq!(rows.len(), 1);
+    let row = rows.first().expect("the row");
+    assert_eq!(
+        row.name, "sinatra",
+        "the positional name literal is the identity"
+    );
+    assert!(
+        row.version.is_none(),
+        "a non-literal positional version never plans"
+    );
+    assert!(
+        row.warnings
+            .iter()
+            .any(|w| w.code == "non-canonical-version"),
+        "the non-literal version is warned: {:?}",
+        row.warnings
+    );
+}
+
+/// A positional constructor with literal `(name, version)` arguments
+/// captures both with their spans.
+#[test]
+fn a_literal_positional_constructor_gemspec_plans_its_version() {
+    let gemspec = concat!(
+        "Gem::Specification.new('demo', '1.2.3') do |s|\n",
+        "  s.summary = 'a demo'\n",
+        "end\n",
+    );
+    let ctx = ctx_with(&[("demo.gemspec", gemspec)]);
+    let rows = RubyGemsAdapter::new().discover(&ctx).expect("discovery");
+    let row = rows.first().expect("the row");
+    assert_eq!(row.name, "demo");
+    assert_eq!(
+        row.version.as_ref().map(std::string::ToString::to_string),
+        Some("1.2.3".to_owned())
+    );
+    assert!(row.version_site.is_some());
+}
+
+/// An empty literal positional gem name fails closed (the block form's
+/// empty-literal rule applies to the constructor form too).
+#[test]
+fn an_empty_positional_gem_name_refuses() {
+    let gemspec = "Gem::Specification.new('', '1.0.0') do |s|\n  s.summary = 'x'\nend\n";
+    let ctx = ctx_with(&[("empty.gemspec", gemspec)]);
+    let err = RubyGemsAdapter::new()
+        .discover(&ctx)
+        .expect_err("an empty name refuses");
+    assert!(err.to_string().contains("empty literal"), "{err}");
+}
+
+/// A later literal block `version` row clears the positional
+/// non-literal warning (the captured row is canonical and rewritable).
+#[test]
+fn a_literal_block_version_clears_the_positional_warning() {
+    let gemspec = concat!(
+        "Gem::Specification.new('demo', version) do |s|\n",
+        "  s.version = '1.0.0'\n",
+        "end\n",
+    );
+    let ctx = ctx_with(&[("demo.gemspec", gemspec)]);
+    let rows = RubyGemsAdapter::new().discover(&ctx).expect("discovery");
+    let row = rows.first().expect("the row");
+    assert_eq!(
+        row.version.as_ref().map(std::string::ToString::to_string),
+        Some("1.0.0".to_owned())
+    );
+    assert!(
+        !row.warnings
+            .iter()
+            .any(|w| w.code == "non-canonical-version"),
+        "no stale warning after a literal row: {:?}",
+        row.warnings
+    );
+}
+
+/// A complex inline expression version argument (a call chain) is
+/// recognized as a non-literal positional argument instead of being
+/// misdiagnosed as a missing constructor block.
+#[test]
+fn a_complex_inline_version_argument_is_a_positional_non_literal() {
+    let gemspec = concat!(
+        "Gem::Specification.new('a', File.read('VERSION').strip) do |s|\n",
+        "  s.summary = 'x'\n",
+        "end\n",
+    );
+    let ctx = ctx_with(&[("a.gemspec", gemspec)]);
+    let rows = RubyGemsAdapter::new().discover(&ctx).expect("discovery");
+    let row = rows.first().expect("the row");
+    assert_eq!(row.name, "a");
+    assert!(row.version.is_none());
+    assert!(
+        row.warnings
+            .iter()
+            .any(|w| w.code == "non-canonical-version")
+    );
+}

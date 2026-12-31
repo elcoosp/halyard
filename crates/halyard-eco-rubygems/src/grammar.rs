@@ -414,6 +414,10 @@ struct State {
     /// The `Gem::Specification.new` block has closed — a second block is
     /// the documented refusal.
     closed: bool,
+    /// The 1-based line of a non-literal positional version argument —
+    /// the warning fires at the end only when no later literal `version`
+    /// row captured a version.
+    positional_version_line: Option<usize>,
 }
 
 /// Parses one `.gemspec` file's text.
@@ -424,6 +428,7 @@ pub fn parse_gemspec(text: &str) -> Result<Gemspec, GemspecError> {
         depth: 0,
         heredoc: None,
         closed: false,
+        positional_version_line: None,
     };
 
     let mut offset = 0usize;
@@ -464,6 +469,19 @@ pub fn parse_gemspec(text: &str) -> Result<Gemspec, GemspecError> {
         return Err(GemspecError {
             line: eof_line,
             message: "the heredoc body never terminates — the file is not valid Ruby".to_owned(),
+        });
+    }
+    if let Some(line) = state.positional_version_line
+        && out.version.is_none()
+    {
+        out.warnings.push(ScanWarning {
+            line,
+            code: "non-canonical-version",
+            message: format!(
+                "line {line}: the Gem::Specification.new positional version argument is \
+                 not a literal string — the value has no honest byte span, so the package \
+                 is treated as unpublishable and never rewritten"
+            ),
         });
     }
     if state.block_var.is_some() {
@@ -544,6 +562,30 @@ fn walk_statement(
                         });
                     }
                     state.block_var = Some(entry.var);
+                    if out.name.is_none()
+                        && let Some(name) = entry.name_arg
+                    {
+                        if name.text.is_empty() {
+                            return Err(GemspecError {
+                                line: line_no,
+                                message: "the Gem::Specification.new name argument is an \
+                                          empty literal — the identity must name the gem"
+                                    .to_owned(),
+                            });
+                        }
+                        out.name = Some(name);
+                    }
+                    if let Some(version_arg) = entry.version_arg {
+                        out.version_row_present = true;
+                        match version_arg {
+                            PositionalArg::Literal(text, span) => {
+                                out.version = Some(ValueField { text, span });
+                            }
+                            PositionalArg::Other => {
+                                state.positional_version_line = Some(line_no);
+                            }
+                        }
+                    }
                     i = entry.rest;
                     continue;
                 }
@@ -610,13 +652,37 @@ fn spec_block_entry(toks: &[Tok], at: usize) -> Option<BlockEntry> {
         return None;
     }
     i += 3;
-    // `do |var|` or `{ |var|` (the position-args form
-    // `Gem::Specification.new 'name', '1.0' do |s|` is outside the
-    // subset — the identity must be a `spec.name` row).
-    match toks.get(i) {
-        Some(Tok::Word(w)) if w == "do" => i += 1,
-        Some(Tok::Punct(b'{')) => i += 1,
-        _ => return None,
+    // The documented constructor accepts positional `(name, version)`
+    // arguments before the block (`Gem::Specification.new 'sinatra',
+    // version do |s|`, the two-argument form the reference documents).
+    // A simple literal or identifier argument is captured; a complex
+    // expression counts as a non-literal positional argument.
+    let mut args: Vec<PositionalArg> = Vec::new();
+    loop {
+        match toks.get(i) {
+            Some(Tok::Word(w)) if w == "do" => {
+                i += 1;
+                break;
+            }
+            Some(Tok::Punct(b'{')) => {
+                i += 1;
+                break;
+            }
+            Some(Tok::Punct(b',' | b'(' | b')')) => i += 1,
+            Some(Tok::StrLit {
+                text,
+                span,
+                interpolated: false,
+            }) => {
+                args.push(PositionalArg::Literal(text.clone(), *span));
+                i += 1;
+            }
+            Some(Tok::Word(_) | Tok::StrLit { .. } | Tok::Punct(_)) => {
+                args.push(PositionalArg::Other);
+                i += 1;
+            }
+            _ => return None,
+        }
     }
     if !is_punct(i, b'|') {
         return None;
@@ -631,7 +697,27 @@ fn spec_block_entry(toks: &[Tok], at: usize) -> Option<BlockEntry> {
         return None;
     }
     i += 1;
-    Some(BlockEntry { var, rest: i })
+    Some(BlockEntry {
+        var,
+        rest: i,
+        name_arg: match args.first() {
+            Some(PositionalArg::Literal(text, span)) => Some(ValueField {
+                text: text.clone(),
+                span: *span,
+            }),
+            _ => None,
+        },
+        version_arg: args.get(1).cloned(),
+    })
+}
+
+/// One positional constructor argument of `Gem::Specification.new`.
+#[derive(Clone)]
+enum PositionalArg {
+    /// A plain string literal (the value and its inner-byte span).
+    Literal(String, Span),
+    /// Any non-literal expression (a variable, a call, an interpolation).
+    Other,
 }
 
 struct BlockEntry {
@@ -639,6 +725,11 @@ struct BlockEntry {
     var: String,
     /// Index of the first token after the `|var|` header.
     rest: usize,
+    /// The literal first positional argument (the gem name) when
+    /// present.
+    name_arg: Option<ValueField>,
+    /// The second positional argument (the version), when present.
+    version_arg: Option<PositionalArg>,
 }
 
 /// The row shape at `at`: `var . attr` — followed by either `= value`

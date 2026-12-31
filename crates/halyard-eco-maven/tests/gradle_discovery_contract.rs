@@ -390,3 +390,18 @@ fn a_versionless_nested_gradle_properties_does_not_mask_the_ancestor() {
         Some("gradle.properties".to_owned())
     );
 }
+
+/// A `buildSrc` build file is Gradle's build-logic directory, not a
+/// published package: the adapter and the walk exclude it.
+#[test]
+fn a_build_src_gradle_file_is_not_a_package_row() {
+    let mut ctx = DiscoverCtx::new();
+    assert!(ctx.insert_file("build.gradle", b"version = '1.0.0'\n".to_vec()));
+    assert!(ctx.insert_file(
+        "buildSrc/build.gradle.kts",
+        b"plugins {\n    `kotlin-dsl`\n}\nversion = '9.9.9'\n".to_vec()
+    ));
+    let rows = MavenAdapter::new().discover(&ctx).expect("discovery");
+    assert_eq!(rows.len(), 1, "only the real build file is a row");
+    assert_eq!(rows.first().expect("the row").manifest, "build.gradle");
+}

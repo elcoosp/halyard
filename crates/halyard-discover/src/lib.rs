@@ -472,10 +472,11 @@ pub fn collect_ctx(
             // version slot — but discovery reads its `rootProject.name`
             // / `include` grammar for the governed names). `buildSrc`
             // and `init.gradle` stay out of the subset.
-            || rel == "build.gradle"
-            || rel == "build.gradle.kts"
-            || rel.ends_with("/build.gradle")
-            || rel.ends_with("/build.gradle.kts")
+            || ((rel == "build.gradle"
+                || rel == "build.gradle.kts"
+                || rel.ends_with("/build.gradle")
+                || rel.ends_with("/build.gradle.kts"))
+                && !rel.split('/').any(|component| component == "buildSrc"))
             || rel == "settings.gradle"
             || rel == "settings.gradle.kts"
             || rel.ends_with("/settings.gradle")
