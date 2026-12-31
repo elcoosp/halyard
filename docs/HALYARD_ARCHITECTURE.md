@@ -1470,6 +1470,22 @@ table. The cell's recorded-open remainders: the non-`.csproj` project
 types, CPM version resolution, and the corpus-lane replay on 2 real
 repos.)*
 
+*(As-built note, 2026-12-31: the remainders above are lifted —
+`halyard-eco-nuget` plans every SDK-style project type (`.csproj`,
+`.vbproj`, `.fsproj`; case-insensitive extension, the identity falls to
+the file stem) and Central Package Management: the nearest-scope
+`Directory.Packages.props` `PackageVersion` rows resolve version-less
+`<PackageReference>` rows with the props row as the edit site, a
+`VersionOverride` attribute or element child wins over the central row,
+`<GlobalPackageReference>` rows apply to every project in scope, a
+`<PackageReference>` naming a member identity is the internal edge, an
+exact semver pin cascades and is rewritten when its member bumps, and
+commented/conditioned rows, non-UTF-8 props files and tainted
+element-body values are unmodeled. `halyard-discover` collects
+`Directory.Packages.props` and the three project extensions, and the
+apply shell routes them to the nuget patch. The corpus-lane replay on 2
+real repos stays recorded-open.)*
+
 *(As-built note, 2026-11-27 (ADR-0060): the M8 row's **Dart/pub** cell
 ships — the `halyard-eco-dart` adapter (the §7.3 discovery subset at
 the VERIFIED `pubspec.yaml` grammar: the pub-workspace discovery with
