@@ -180,6 +180,11 @@ enum Capture {
     ItemGroup,
     /// A `<PackageReference>` attribute row.
     PackageRef,
+    /// The `<Version>` metadata child of a `<PackageReference>` row.
+    PackageRefVersion,
+    /// The `<VersionOverride>` metadata child of a `<PackageReference>`
+    /// row.
+    PackageRefOverride,
     /// A `<ProjectReference>` attribute row.
     ProjectRef,
 }
@@ -661,6 +666,23 @@ impl<'a> Scanner<'a> {
                     Capture::ProjectRef
                 }
             }
+            (Capture::PackageRef, "Version" | "VersionOverride") => {
+                if conditioned {
+                    self.csproj.warnings.push(ScanWarning {
+                        code: "ignored-section",
+                        message: format!(
+                            "<{name}> is conditioned — consumed unmodeled (the reference \
+                             may not apply at pack time)"
+                        ),
+                    });
+                    return Capture::None;
+                }
+                if name == "Version" {
+                    Capture::PackageRefVersion
+                } else {
+                    Capture::PackageRefOverride
+                }
+            }
             _ => Capture::None,
         }
     }
@@ -700,8 +722,12 @@ impl<'a> Scanner<'a> {
             Capture::PackageRef => {
                 if let Some(row) = self.csproj.package_refs.last_mut() {
                     row.include = find_attr("Include");
-                    row.version = find_attr("Version");
-                    row.version_override = find_attr("VersionOverride");
+                    if row.version.is_none() {
+                        row.version = find_attr("Version");
+                    }
+                    if row.version_override.is_none() {
+                        row.version_override = find_attr("VersionOverride");
+                    }
                 }
             }
             Capture::ProjectRef => {
@@ -777,6 +803,18 @@ impl<'a> Scanner<'a> {
             Capture::PackageRef | Capture::ProjectRef => {
                 if !open.conditioned {
                     self.complete_row(open.capture, &open.attrs);
+                }
+            }
+            Capture::PackageRefVersion | Capture::PackageRefOverride => {
+                let value = self.field_of(open)?;
+                if let Some(value) = value
+                    && let Some(row) = self.csproj.package_refs.last_mut()
+                {
+                    if open.capture == Capture::PackageRefVersion {
+                        row.version = Some(value);
+                    } else {
+                        row.version_override = Some(value);
+                    }
                 }
             }
             Capture::Property(slot) => {

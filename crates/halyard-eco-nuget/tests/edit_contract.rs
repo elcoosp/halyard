@@ -368,3 +368,42 @@ fn a_global_row_version_swaps_in_place() {
     assert_eq!((second.applied, second.skipped), (0, 1), "idempotent");
     assert_eq!(second.content, out.content);
 }
+
+// --- CPM slice 8: element-body metadata slots --------------------------
+
+const ELEMENT_OVERRIDE_CSPROJ: &str = r#"<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <PackageId>Contoso.App</PackageId>
+    <PackageVersion>1.0.0</PackageVersion>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Newtonsoft.Json">
+      <VersionOverride>13.0.2</VersionOverride>
+    </PackageReference>
+  </ItemGroup>
+</Project>
+"#;
+
+/// An element-body `<VersionOverride>` value is an editable slot too:
+/// the inner text swaps and the markup around it survives.
+#[test]
+fn an_element_body_version_override_swaps_in_place() {
+    let file = RelPath::new("src/app/App.csproj").expect("fixture path");
+    let patches = [patch(ELEMENT_OVERRIDE_CSPROJ, "13.0.2", "13.0.3")];
+    let out = NuGetAdapter::new()
+        .edit_versions(&file, ELEMENT_OVERRIDE_CSPROJ.as_bytes(), &patches)
+        .expect("applies");
+    assert_eq!((out.applied, out.skipped), (1, 0));
+    assert_eq!(
+        String::from_utf8(out.content.clone()).expect("utf-8"),
+        ELEMENT_OVERRIDE_CSPROJ.replace(
+            "<VersionOverride>13.0.2</VersionOverride>",
+            "<VersionOverride>13.0.3</VersionOverride>"
+        )
+    );
+    let second = NuGetAdapter::new()
+        .edit_versions(&file, &out.content, &patches)
+        .expect("second apply");
+    assert_eq!((second.applied, second.skipped), (0, 1), "idempotent");
+    assert_eq!(second.content, out.content);
+}

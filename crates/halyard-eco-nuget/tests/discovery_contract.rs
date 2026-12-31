@@ -1033,3 +1033,83 @@ fn a_global_package_reference_applies_to_every_project_in_scope() {
         assert!(!dep.internal, "a non-member package stays external");
     }
 }
+
+// --- CPM slice 8: element-body metadata forms --------------------------
+
+/// The `<VersionOverride>` metadata child form (`<PackageReference
+/// Include="X"><VersionOverride>1.0</VersionOverride></PackageReference>`)
+/// resolves like the attribute form and wins over the central row.
+#[test]
+fn an_element_body_version_override_wins_over_the_central_row() {
+    let csproj = r#"<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <PackageId>Contoso.App</PackageId>
+    <PackageVersion>1.2.3</PackageVersion>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Newtonsoft.Json">
+      <VersionOverride>13.0.2</VersionOverride>
+    </PackageReference>
+  </ItemGroup>
+</Project>
+"#;
+    let ctx = ctx_with(&[
+        ("Directory.Packages.props", CENTRAL_PROPS),
+        ("App.csproj", csproj),
+    ]);
+    let rows = NuGetAdapter::new().discover(&ctx).expect("discovery");
+    let app = rows.first().expect("the app row");
+    let dep = app
+        .deps
+        .iter()
+        .find(|dep| dep.name == "Newtonsoft.Json")
+        .expect("the overridden reference");
+    assert_eq!(
+        dep.req,
+        ReqSpec::Other {
+            raw: "13.0.2".to_owned().into()
+        },
+        "the element-body override wins over the central row"
+    );
+    assert_eq!(dep.site.file.to_string(), "App.csproj");
+    let span = dep.site.spans.first().expect("the override span");
+    let start = usize::try_from(span.start).unwrap_or_default();
+    let end = usize::try_from(span.end).unwrap_or_default();
+    assert_eq!(csproj.get(start..end), Some("13.0.2"));
+}
+
+/// The `<Version>` metadata child form resolves like the attribute form.
+#[test]
+fn an_element_body_version_resolves_like_the_attribute() {
+    let csproj = r#"<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <PackageId>Contoso.App</PackageId>
+    <PackageVersion>1.2.3</PackageVersion>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Newtonsoft.Json">
+      <Version>13.0.7</Version>
+    </PackageReference>
+  </ItemGroup>
+</Project>
+"#;
+    let ctx = ctx_with(&[("App.csproj", csproj)]);
+    let rows = NuGetAdapter::new().discover(&ctx).expect("discovery");
+    let app = rows.first().expect("the app row");
+    let dep = app
+        .deps
+        .iter()
+        .find(|dep| dep.name == "Newtonsoft.Json")
+        .expect("the versioned reference");
+    assert_eq!(
+        dep.req,
+        ReqSpec::Other {
+            raw: "13.0.7".to_owned().into()
+        },
+        "the element-body version is the requirement"
+    );
+    let span = dep.site.spans.first().expect("the version span");
+    let start = usize::try_from(span.start).unwrap_or_default();
+    let end = usize::try_from(span.end).unwrap_or_default();
+    assert_eq!(csproj.get(start..end), Some("13.0.7"));
+}
