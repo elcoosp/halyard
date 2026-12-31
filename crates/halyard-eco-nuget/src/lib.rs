@@ -32,10 +32,15 @@
 //! Internal edges are the path-proven ones: a `<ProjectReference
 //! Include="..\Lib\Lib.csproj"/>` whose normalized path names a
 //! discovered member's manifest (*"Project to project references are
-//! considered by default as `NuGet` package references"*). A
-//! `<PackageReference>` resolves through registry sources — never
-//! proven-internal (the Maven reactor rule has no `NuGet` counterpart).
-//! Shared `Directory.Build.props`/`Directory.Build.targets` imports are
+//! considered by default as `NuGet` package references"*), and a
+//! `<PackageReference>` whose `Include` names a discovered member's
+//! package identity (case-insensitive, the `NuGet` identity rule) —
+//! the edge onto that member. Every other `<PackageReference>` resolves
+//! through registry sources and stays external. Under Central Package
+//! Management a version-less row takes the version of its nearest
+//! `Directory.Packages.props` row, whose version text is the edit site
+//! (the `.csproj` keeps its bytes). Shared
+//! `Directory.Build.props`/`Directory.Build.targets` imports are
 //! consumed unmodeled with a per-project warning.
 //!
 //! `NuGet` publishing rides the documented `dotnet` two-step flow
@@ -386,8 +391,9 @@ fn resolve_version(
     (None, None)
 }
 
-/// The reference rows: `PackageReference` (registry-resolved, always
-/// external) and `ProjectReference` (the path-proven internal edge).
+/// The reference rows: `PackageReference` (the member-identity edge
+/// when its `Include` names a discovered member, registry-resolved
+/// otherwise) and `ProjectReference` (the path-proven internal edge).
 fn reference_deps(
     project: &Parsed,
     identities: &std::collections::BTreeMap<String, String>,
@@ -397,20 +403,31 @@ fn reference_deps(
     central_scope: Option<(&str, &central::CentralProps)>,
     warnings: &mut Vec<DiscoveryWarning>,
 ) -> Result<Vec<RawDep>, DiscoverError> {
-    let mut deps = package_reference_deps(project, manifest, owner, central_scope, warnings)?;
+    let mut deps = package_reference_deps(
+        project,
+        identities,
+        manifest,
+        owner,
+        central_scope,
+        warnings,
+    )?;
     project_reference_deps(
         project, identities, ctx, manifest, owner, &mut deps, warnings,
     )?;
     Ok(deps)
 }
 
-/// The `<PackageReference>` rows: registry-resolved, always external —
-/// the range text rides verbatim (`ReqSpec::Other`, the Maven posture).
-/// A version-less row under `ManagePackageVersionsCentrally` takes the
-/// version of its `Directory.Packages.props` row, and the edit site is
-/// that row's version text (the `.csproj` keeps its bytes).
+/// The `<PackageReference>` rows: the range text rides verbatim
+/// (`ReqSpec::Other`, the Maven posture). A version-less row under
+/// `ManagePackageVersionsCentrally` takes the version of its
+/// `Directory.Packages.props` row, and the edit site is that row's
+/// version text (the `.csproj` keeps its bytes). A row whose `Include`
+/// names a discovered member's package identity (case-insensitive, the
+/// `NuGet` identity rule) is the internal edge onto that member; every
+/// other row resolves through registry sources and stays external.
 fn package_reference_deps(
     project: &Parsed,
+    identities: &std::collections::BTreeMap<String, String>,
     manifest: &RelPath,
     owner: &str,
     central_scope: Option<(&str, &central::CentralProps)>,
@@ -461,15 +478,20 @@ fn package_reference_deps(
                 },
             )
         };
+        // The member identity is the canonical name (the edge resolves
+        // onto the member); a non-member row keeps the Include text.
+        let member = identities
+            .values()
+            .find(|name| name.eq_ignore_ascii_case(&include.text));
         deps.push(RawDep {
-            name: include.text.clone(),
+            name: member.cloned().unwrap_or_else(|| include.text.clone()),
             kind: DepKind::Normal,
             req: ReqSpec::Other {
                 raw: halyard_core::BString::from(raw.as_str()),
             },
             site,
             raw: halyard_core::BString::from(raw.as_str()),
-            internal: false,
+            internal: member.is_some(),
         });
     }
     Ok(deps)

@@ -14,7 +14,8 @@
 
 use halyard_core::history::{AuthorRef, FixedHistory, HistoryDigest, ParsedCommit, RelevantCommit};
 use halyard_core::package::{
-    Ecosystem, GroupId, ManifestSite, Package, PathFilter, RelPath, VersionSource, Workspace,
+    DepEdge, DepKind, Ecosystem, GroupId, ManifestSite, Package, PathFilter, RelPath, ReqSpec,
+    Span, VersionSource, Workspace,
 };
 use halyard_core::planner::{PlanConfig, Snapshot, plan};
 use halyard_core::{Oid, PkgId, ReleaseRefs};
@@ -209,5 +210,125 @@ fn the_cargo_control_keeps_its_enabled_shape() -> Result<(), Box<dyn std::error:
         "the cargo control is untouched"
     );
     assert!(publish.enabled, "the enabled shape is preserved");
+    Ok(())
+}
+
+/// Adds one internal nuget dependency edge carrying a plain version pin
+/// at `site_file` (the central `Directory.Packages.props` row).
+fn add_nuget_pin(
+    ws: &mut Workspace,
+    from: PkgId,
+    to: PkgId,
+    pin: &str,
+    site_file: &str,
+    span: (u32, u32),
+) -> bool {
+    let Some(site) = RelPath::new(site_file) else {
+        return false;
+    };
+    let Some(pkg) = ws.package_mut(from) else {
+        return false;
+    };
+    pkg.deps.push(DepEdge {
+        to,
+        kind: DepKind::Normal,
+        req: ReqSpec::Other {
+            raw: pin.to_owned().into(),
+        },
+        site: ManifestSite {
+            file: site,
+            spans: vec![Span {
+                start: span.0,
+                end: span.1,
+            }],
+        },
+        raw: pin.to_owned().into(),
+    });
+    true
+}
+
+/// CPM slice 4: a central `Directory.Packages.props` row naming a
+/// workspace member is reachable from the planner — the bump of the
+/// member rewrites the row's version text in place.
+#[test]
+fn a_central_row_for_a_member_is_rewritten_to_the_new_version()
+-> Result<(), Box<dyn std::error::Error>> {
+    let mut ws = Workspace::new();
+    let lib = push_nuget_pkg(&mut ws, "Contoso.Lib", "1.2.3").expect("fixture lib");
+    let app = push_nuget_pkg(&mut ws, "Contoso.App", "1.0.0").expect("fixture app");
+    assert!(add_nuget_pin(
+        &mut ws,
+        app,
+        lib,
+        "1.2.3",
+        "Directory.Packages.props",
+        (100, 106)
+    ));
+    let commits = vec![commit(1, "feat").expect("fixture commit")];
+    let snapshot = snapshot(&ws, commits, vec![vec![0], Vec::new()], vec![None, None])?;
+    let plan = plan(&snapshot, &cfg()).expect("the nuget workspace plans");
+    let edit = plan
+        .edits
+        .iter()
+        .find(|edit| edit.file.as_str() == "Directory.Packages.props")
+        .expect("the central row edit is planned");
+    assert_eq!(edit.patches.len(), 1, "one central patch");
+    let patch = edit.patches.first().expect("one central patch");
+    assert_eq!((patch.start, patch.end), (100, 106));
+    assert_eq!(
+        patch.text, "1.3.0",
+        "the row takes the member's new version"
+    );
+    Ok(())
+}
+
+/// The pin already carrying the target version plans no central patch,
+/// and a range grammar stays verbatim (never rewritten).
+#[test]
+fn a_central_row_carrying_the_target_or_a_range_plans_no_patch()
+-> Result<(), Box<dyn std::error::Error>> {
+    let mut ws = Workspace::new();
+    let lib = push_nuget_pkg(&mut ws, "Contoso.Lib", "1.2.3").expect("fixture lib");
+    let app = push_nuget_pkg(&mut ws, "Contoso.App", "1.0.0").expect("fixture app");
+    assert!(add_nuget_pin(
+        &mut ws,
+        app,
+        lib,
+        "1.3.0",
+        "Directory.Packages.props",
+        (100, 106)
+    ));
+    let commits = vec![commit(1, "feat").expect("fixture commit")];
+    let pinned = snapshot(&ws, commits, vec![vec![0], Vec::new()], vec![None, None])?;
+    let pinned_plan = plan(&pinned, &cfg()).expect("the nuget workspace plans");
+    assert!(
+        pinned_plan
+            .edits
+            .iter()
+            .all(|edit| edit.file.as_str() != "Directory.Packages.props"),
+        "no central patch when the pin already carries the target"
+    );
+
+    let mut ws = Workspace::new();
+    let lib = push_nuget_pkg(&mut ws, "Contoso.Lib", "1.2.3").expect("fixture lib");
+    let app = push_nuget_pkg(&mut ws, "Contoso.App", "1.0.0").expect("fixture app");
+    assert!(add_nuget_pin(
+        &mut ws,
+        app,
+        lib,
+        "[1.0,2.0)",
+        "Directory.Packages.props",
+        (100, 106)
+    ));
+    let commits = vec![commit(1, "feat").expect("fixture commit")];
+    let ranged = snapshot(&ws, commits, vec![vec![0], Vec::new()], vec![None, None])?;
+    let ranged_plan = plan(&ranged, &cfg()).expect("the nuget workspace plans");
+    assert!(
+        ranged_plan
+            .edits
+            .iter()
+            .all(|edit| edit.file.as_str() != "Directory.Packages.props"),
+        "a nuget range grammar stays verbatim"
+    );
     Ok(())
 }

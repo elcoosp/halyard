@@ -859,3 +859,69 @@ fn the_central_lookup_ignores_case() {
         "the central lookup ignores case"
     );
 }
+
+/// A `<PackageReference>` whose `Include` names a discovered member's
+/// package identity (case-insensitive) is the internal edge onto that
+/// member, carrying the central row's version and site; a reference to
+/// any other package stays registry-resolved (external).
+#[test]
+fn a_package_reference_naming_a_member_is_the_internal_edge() {
+    const LIB: &str = r#"<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <PackageId>Contoso.Lib</PackageId>
+    <PackageVersion>1.2.3</PackageVersion>
+  </PropertyGroup>
+</Project>
+"#;
+    const APP: &str = r#"<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <PackageId>Contoso.App</PackageId>
+    <PackageVersion>1.0.0</PackageVersion>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="contoso.lib" />
+    <PackageReference Include="Newtonsoft.Json" />
+  </ItemGroup>
+</Project>
+"#;
+    const PROPS: &str = r#"<Project>
+  <PropertyGroup>
+    <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageVersion Include="Contoso.Lib" Version="1.2.3" />
+    <PackageVersion Include="Newtonsoft.Json" Version="13.0.3" />
+  </ItemGroup>
+</Project>
+"#;
+    let ctx = ctx_with(&[
+        ("Directory.Packages.props", PROPS),
+        ("src/lib/Lib.csproj", LIB),
+        ("src/app/App.csproj", APP),
+    ]);
+    let rows = NuGetAdapter::new().discover(&ctx).expect("discovery");
+    let app = rows
+        .iter()
+        .find(|row| row.name == "Contoso.App")
+        .expect("the app row");
+    let member = app
+        .deps
+        .iter()
+        .find(|dep| dep.name == "Contoso.Lib")
+        .expect("the member edge resolves to the member identity");
+    assert!(member.internal, "a member identity is the internal edge");
+    assert_eq!(
+        member.req,
+        ReqSpec::Other {
+            raw: "1.2.3".to_owned().into()
+        },
+        "the central row supplies the version"
+    );
+    assert_eq!(member.site.file.to_string(), "Directory.Packages.props");
+    let external = app
+        .deps
+        .iter()
+        .find(|dep| dep.name == "Newtonsoft.Json")
+        .expect("the registry reference");
+    assert!(!external.internal, "a non-member reference stays external");
+}

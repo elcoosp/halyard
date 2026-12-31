@@ -1264,6 +1264,24 @@ fn collect_rewrites(
             };
             let text = match &dep.req {
                 ReqSpec::VersionReq(_) => String::from_utf8_lossy(&dep.raw).to_string(),
+                // A `NuGet` dependency row carries a plain version pin
+                // (`PackageReference Version="1.2.3"` or a central
+                // `Directory.Packages.props` row): the exact text is
+                // rewritten to the new version; any range grammar or
+                // expression stays verbatim (ADR-0006) and is never
+                // rewritten, and a row with no site span has nothing to
+                // patch.
+                ReqSpec::Other { .. } if pkg.ecosystem == Ecosystem::Nuget => {
+                    let raw = String::from_utf8_lossy(&dep.raw);
+                    let next = new_version.to_string();
+                    if !dep.site.spans.is_empty()
+                        && raw.trim() != next
+                        && Version::parse(raw.trim()).is_ok()
+                    {
+                        out.push((dep.site.clone(), next));
+                    }
+                    continue;
+                }
                 // Protocols resolve at publish time; foreign grammars are
                 // carried verbatim (ADR-0006) and never rewritten.
                 _ => continue,
