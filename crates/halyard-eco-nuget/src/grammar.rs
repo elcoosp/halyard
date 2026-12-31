@@ -91,6 +91,9 @@ pub struct PackageRef {
     /// The `Version` attribute (the range text; absent for
     /// central-package-management rows — consumed unmodeled).
     pub version: Option<ValueField>,
+    /// The `VersionOverride` attribute (the per-project override of a
+    /// central version row — the CPM escape hatch).
+    pub version_override: Option<ValueField>,
 }
 
 /// One `<ProjectReference>` row.
@@ -455,6 +458,7 @@ impl<'a> Scanner<'a> {
                     self.csproj.package_refs.push(PackageRef {
                         include: None,
                         version: None,
+                        version_override: None,
                     });
                 } else {
                     self.csproj.project_refs.push(ProjectRef { include: None });
@@ -674,6 +678,7 @@ impl<'a> Scanner<'a> {
             Capture::PackageRef => self.csproj.package_refs.push(PackageRef {
                 include: find_attr("Include"),
                 version: find_attr("Version"),
+                version_override: find_attr("VersionOverride"),
             }),
             Capture::ProjectRef => self.csproj.project_refs.push(ProjectRef {
                 include: find_attr("Include"),
@@ -696,6 +701,7 @@ impl<'a> Scanner<'a> {
                 if let Some(row) = self.csproj.package_refs.last_mut() {
                     row.include = find_attr("Include");
                     row.version = find_attr("Version");
+                    row.version_override = find_attr("VersionOverride");
                 }
             }
             Capture::ProjectRef => {

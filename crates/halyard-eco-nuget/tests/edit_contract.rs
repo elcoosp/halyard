@@ -304,3 +304,67 @@ fn a_patch_at_another_reference_row_refuses() {
         .expect_err("refuses");
     assert_eq!(err.code(), "E-EDIT-PATCHES");
 }
+
+// --- CPM slice 7: VersionOverride attribute and global rows -----------
+
+const OVERRIDE_CSPROJ: &str = r#"<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <PackageId>Contoso.App</PackageId>
+    <PackageVersion>1.0.0</PackageVersion>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Newtonsoft.Json" VersionOverride="13.0.1" />
+  </ItemGroup>
+</Project>
+"#;
+
+/// The `VersionOverride` attribute is an editable slot: the value swaps
+/// in place, and a second apply is a no-op.
+#[test]
+fn a_version_override_attribute_swaps_in_place() {
+    let file = RelPath::new("src/app/App.csproj").expect("fixture path");
+    let patches = [patch(OVERRIDE_CSPROJ, "13.0.1", "13.0.2")];
+    let out = NuGetAdapter::new()
+        .edit_versions(&file, OVERRIDE_CSPROJ.as_bytes(), &patches)
+        .expect("applies");
+    assert_eq!((out.applied, out.skipped), (1, 0));
+    assert_eq!(
+        String::from_utf8(out.content.clone()).expect("utf-8"),
+        OVERRIDE_CSPROJ.replace("VersionOverride=\"13.0.1\"", "VersionOverride=\"13.0.2\"")
+    );
+    let second = NuGetAdapter::new()
+        .edit_versions(&file, &out.content, &patches)
+        .expect("second apply");
+    assert_eq!((second.applied, second.skipped), (0, 1), "idempotent");
+    assert_eq!(second.content, out.content);
+}
+
+/// A `<GlobalPackageReference>` row's version text is a central slot:
+/// the value swaps in place, and the surrounding props markup survives.
+#[test]
+fn a_global_row_version_swaps_in_place() {
+    let props = r#"<Project>
+  <PropertyGroup>
+    <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
+  </PropertyGroup>
+  <ItemGroup>
+    <GlobalPackageReference Include="StyleCop.Analyzers" Version="1.2.0" />
+  </ItemGroup>
+</Project>
+"#;
+    let file = RelPath::new("Directory.Packages.props").expect("fixture path");
+    let patches = [patch(props, "1.2.0", "1.2.1")];
+    let out = NuGetAdapter::new()
+        .edit_versions(&file, props.as_bytes(), &patches)
+        .expect("applies");
+    assert_eq!((out.applied, out.skipped), (1, 0));
+    assert_eq!(
+        String::from_utf8(out.content.clone()).expect("utf-8"),
+        props.replace("Version=\"1.2.0\"", "Version=\"1.2.1\"")
+    );
+    let second = NuGetAdapter::new()
+        .edit_versions(&file, &out.content, &patches)
+        .expect("second apply");
+    assert_eq!((second.applied, second.skipped), (0, 1), "idempotent");
+    assert_eq!(second.content, out.content);
+}

@@ -415,6 +415,30 @@ fn reference_deps(
         central_scope,
         warnings,
     )?;
+    if let Some((path, props)) = central_scope.filter(|(_, props)| props.manage_centrally) {
+        // A `<GlobalPackageReference>` row in the nearest props file
+        // applies to every project in its scope; the edit site is the
+        // row's version text in the props file.
+        let props_path = rel_path(path)?;
+        for row in &props.globals {
+            let member = identities
+                .values()
+                .find(|name| name.eq_ignore_ascii_case(&row.include));
+            deps.push(RawDep {
+                name: member.cloned().unwrap_or_else(|| row.include.clone()),
+                kind: DepKind::Normal,
+                req: ReqSpec::Other {
+                    raw: halyard_core::BString::from(row.version.as_str()),
+                },
+                site: ManifestSite {
+                    file: props_path.clone(),
+                    spans: vec![row.version_span],
+                },
+                raw: halyard_core::BString::from(row.version.as_str()),
+                internal: member.is_some(),
+            });
+        }
+    }
     project_reference_deps(
         project, identities, ctx, manifest, owner, &mut deps, warnings,
     )?;
@@ -422,13 +446,15 @@ fn reference_deps(
 }
 
 /// The `<PackageReference>` rows: the range text rides verbatim
-/// (`ReqSpec::Other`, the Maven posture). A version-less row under
-/// `ManagePackageVersionsCentrally` takes the version of its
-/// `Directory.Packages.props` row, and the edit site is that row's
-/// version text (the `.csproj` keeps its bytes). A row whose `Include`
-/// names a discovered member's package identity (case-insensitive, the
-/// `NuGet` identity rule) is the internal edge onto that member; every
-/// other row resolves through registry sources and stays external.
+/// (`ReqSpec::Other`, the Maven posture). A `VersionOverride`
+/// attribute wins over the row's own `Version` (the CPM escape hatch),
+/// and a version-less row under `ManagePackageVersionsCentrally` takes
+/// the version of its `Directory.Packages.props` row — the edit site is
+/// whichever version text supplied it (the `.csproj` keeps its bytes
+/// when the central row did). A row whose `Include` names a discovered
+/// member's package identity (case-insensitive, the `NuGet` identity
+/// rule) is the internal edge onto that member; every other row
+/// resolves through registry sources and stays external.
 fn package_reference_deps(
     project: &Parsed,
     identities: &std::collections::BTreeMap<String, String>,
@@ -450,7 +476,10 @@ fn package_reference_deps(
             });
             continue;
         };
-        let central_row = if let (None, Some((path, props))) = (row.version.as_ref(), central) {
+        // The row's own version text: `VersionOverride` (the CPM
+        // per-project escape hatch) wins over `Version`.
+        let own = row.version_override.as_ref().or(row.version.as_ref());
+        let central_row = if let (None, Some((path, props))) = (own, central) {
             props
                 .version_of(&include.text)
                 .map(|version| (path, version))
@@ -466,14 +495,8 @@ fn package_reference_deps(
                 },
             )
         } else {
-            let raw = row
-                .version
-                .as_ref()
-                .map_or(String::new(), |version| version.text.clone());
-            let spans = row
-                .version
-                .as_ref()
-                .map_or_else(Vec::new, |version| vec![version.span]);
+            let raw = own.map_or(String::new(), |version| version.text.clone());
+            let spans = own.map_or_else(Vec::new, |version| vec![version.span]);
             (
                 raw,
                 ManifestSite {

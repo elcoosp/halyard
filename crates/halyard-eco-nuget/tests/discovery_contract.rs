@@ -949,3 +949,87 @@ fn a_non_utf8_central_props_file_is_consumed_unmodeled() {
     assert!(dep.raw.is_empty(), "no row is read from a non-UTF-8 file");
     assert!(dep.site.spans.is_empty(), "no edit site");
 }
+
+// --- CPM slice 7: VersionOverride rows and GlobalPackageReference -------
+
+/// A `VersionOverride` attribute wins over the central row (the CPM
+/// per-project escape hatch), and its csproj attribute is the edit site.
+#[test]
+fn a_version_override_wins_over_the_central_row() {
+    let csproj = r#"<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <PackageId>Contoso.App</PackageId>
+    <PackageVersion>1.2.3</PackageVersion>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Newtonsoft.Json" VersionOverride="13.0.1" />
+  </ItemGroup>
+</Project>
+"#;
+    let ctx = ctx_with(&[
+        ("Directory.Packages.props", CENTRAL_PROPS),
+        ("App.csproj", csproj),
+    ]);
+    let rows = NuGetAdapter::new().discover(&ctx).expect("discovery");
+    let app = rows.first().expect("the app row");
+    let dep = app
+        .deps
+        .iter()
+        .find(|dep| dep.name == "Newtonsoft.Json")
+        .expect("the overridden reference");
+    assert_eq!(
+        dep.req,
+        ReqSpec::Other {
+            raw: "13.0.1".to_owned().into()
+        },
+        "the override wins over the central 13.0.3 row"
+    );
+    assert_eq!(dep.site.file.to_string(), "App.csproj");
+    let span = dep.site.spans.first().expect("the override span");
+    let start = usize::try_from(span.start).unwrap_or_default();
+    let end = usize::try_from(span.end).unwrap_or_default();
+    assert_eq!(csproj.get(start..end), Some("13.0.1"));
+}
+
+/// A `<GlobalPackageReference>` row in the nearest props file applies to
+/// every project in its scope, with the props row as its edit site.
+#[test]
+fn a_global_package_reference_applies_to_every_project_in_scope() {
+    let props = r#"<Project>
+  <PropertyGroup>
+    <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
+  </PropertyGroup>
+  <ItemGroup>
+    <GlobalPackageReference Include="StyleCop.Analyzers" Version="1.2.0" />
+  </ItemGroup>
+</Project>
+"#;
+    let ctx = ctx_with(&[
+        ("Directory.Packages.props", props),
+        ("src/app/App.csproj", APP_CSPROJ),
+        ("src/lib/Lib.csproj", LIB_CSPROJ),
+    ]);
+    let rows = NuGetAdapter::new().discover(&ctx).expect("discovery");
+    assert_eq!(rows.len(), 2, "both projects are rows");
+    for row in &rows {
+        let dep = row
+            .deps
+            .iter()
+            .find(|dep| dep.name == "StyleCop.Analyzers")
+            .unwrap_or_else(|| panic!("{} gets the global reference", row.name));
+        assert_eq!(
+            dep.req,
+            ReqSpec::Other {
+                raw: "1.2.0".to_owned().into()
+            },
+            "{}",
+            row.name
+        );
+        assert_eq!(dep.site.file.to_string(), "Directory.Packages.props");
+        let span = dep.site.spans.first().expect("the global row span");
+        let start = usize::try_from(span.start).unwrap_or_default();
+        let end = usize::try_from(span.end).unwrap_or_default();
+        assert_eq!(props.get(start..end), Some("1.2.0"));
+        assert!(!dep.internal, "a non-member package stays external");
+    }
+}

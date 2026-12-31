@@ -29,6 +29,9 @@ pub struct CentralProps {
     pub manage_centrally: bool,
     /// The `<PackageVersion>` rows in document order.
     pub versions: Vec<CentralVersion>,
+    /// The `<GlobalPackageReference>` rows in document order (applied
+    /// to every project in the props file's scope).
+    pub globals: Vec<CentralVersion>,
     /// Rows consumed unmodeled (a conditioned row is never rewritten).
     pub conditioned_rows: Vec<String>,
 }
@@ -52,9 +55,25 @@ pub fn parse_central_props(text: &str) -> CentralProps {
         manage_centrally: switch_is_true(&masked, "ManagePackageVersionsCentrally"),
         ..CentralProps::default()
     };
-    let mut rest = masked.as_str();
+    let (versions, mut conditioned) = scan_rows(&masked, "PackageVersion");
+    let (globals, global_conditioned) = scan_rows(&masked, "GlobalPackageReference");
+    conditioned.extend(global_conditioned);
+    props.versions = versions;
+    props.globals = globals;
+    props.conditioned_rows = conditioned;
+    props
+}
+
+/// Scans one row element's live `<Tag Include="..." Version="..."/>`
+/// occurrences: rows with a `Condition` or inside a conditioned
+/// `<ItemGroup>` are recorded unmodeled.
+fn scan_rows(masked: &str, name: &str) -> (Vec<CentralVersion>, Vec<String>) {
+    let open = format!("<{name}");
+    let mut rows = Vec::new();
+    let mut conditioned = Vec::new();
+    let mut rest = masked;
     let mut consumed = 0usize;
-    while let Some(start) = rest.find("<PackageVersion") {
+    while let Some(start) = rest.find(open.as_str()) {
         let Some(end) = rest.get(start..).and_then(|s| s.find('>')) else {
             break;
         };
@@ -62,24 +81,24 @@ pub fn parse_central_props(text: &str) -> CentralProps {
         let base = consumed + start;
         let include = attribute(tag, base, "Include");
         let version = attribute(tag, base, "Version");
-        let inherited = in_conditioned_group(&masked, base);
+        let inherited = in_conditioned_group(masked, base);
         match (include, version) {
             (Some((include, _)), Some((version, span)))
                 if !tag.contains("Condition") && !inherited =>
             {
-                props.versions.push(CentralVersion {
+                rows.push(CentralVersion {
                     include,
                     version,
                     version_span: span,
                 });
             }
-            (Some((include, _)), _) => props.conditioned_rows.push(include),
+            (Some((include, _)), _) => conditioned.push(include),
             _ => {}
         }
         consumed = base + end;
         rest = rest.get(start + end..).unwrap_or_default();
     }
-    props
+    (rows, conditioned)
 }
 
 /// Replaces every XML comment's bytes with spaces — same length, so the
@@ -252,6 +271,28 @@ mod tests {
             props.version_of("serilog").map(|row| row.version.as_str()),
             Some("3.1.1"),
             "NuGet package identities are case-insensitive"
+        );
+    }
+
+    #[test]
+    fn global_rows_are_parsed_with_their_version_spans() {
+        let text = r#"<Project>
+  <ItemGroup>
+    <GlobalPackageReference Include="StyleCop.Analyzers" Version="1.2.0" />
+    <!-- <GlobalPackageReference Include="Dead.Analyzer" Version="9.9.9" /> -->
+  </ItemGroup>
+</Project>"#;
+        let props = parse_central_props(text);
+        assert_eq!(props.globals.len(), 1, "the commented global row is dead");
+        let row = props.globals.first().expect("one global row");
+        assert_eq!(row.include, "StyleCop.Analyzers");
+        assert_eq!(row.version, "1.2.0");
+        let start = usize::try_from(row.version_span.start).unwrap_or_default();
+        let end = usize::try_from(row.version_span.end).unwrap_or_default();
+        assert_eq!(text.get(start..end), Some("1.2.0"));
+        assert!(
+            props.versions.is_empty(),
+            "a global row is not a PackageVersion row"
         );
     }
 }

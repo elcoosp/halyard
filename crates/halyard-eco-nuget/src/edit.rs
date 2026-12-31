@@ -105,6 +105,11 @@ pub fn edit_versions(
                 .get(index)
                 .and_then(|row| row.version.as_ref())
                 .is_some_and(|field| field.text == patch.text),
+            Slot::ReferenceOverride(index) => reparsed
+                .package_refs
+                .get(index)
+                .and_then(|row| row.version_override.as_ref())
+                .is_some_and(|field| field.text == patch.text),
         };
         if !carries {
             return Err(EditFailure::Parse {
@@ -131,6 +136,9 @@ enum Slot {
     /// The `Version` attribute of the `PackageReference` row at this
     /// index.
     Reference(usize),
+    /// The `VersionOverride` attribute of the `PackageReference` row at
+    /// this index (the CPM per-project override).
+    ReferenceOverride(usize),
 }
 
 /// Maps one patch span onto its editable slot.
@@ -143,14 +151,20 @@ fn slot_of(csproj: &grammar::Csproj, patch: &PlanPatch) -> Option<Slot> {
     if pack.is_some_and(|span| span.start == patch.start && span.end == patch.end) {
         return Some(Slot::Pack);
     }
+    let at = |field: &grammar::ValueField| {
+        field.span.start == patch.start && field.span.end == patch.end
+    };
+    if let Some(index) = csproj
+        .package_refs
+        .iter()
+        .position(|row| row.version_override.as_ref().is_some_and(at))
+    {
+        return Some(Slot::ReferenceOverride(index));
+    }
     csproj
         .package_refs
         .iter()
-        .position(|row| {
-            row.version
-                .as_ref()
-                .is_some_and(|field| field.span.start == patch.start && field.span.end == patch.end)
-        })
+        .position(|row| row.version.as_ref().is_some_and(at))
         .map(Slot::Reference)
 }
 
@@ -169,16 +183,14 @@ fn edit_central(
     let props = central::parse_central_props(text);
     let mut targets = Vec::with_capacity(patches.len());
     for patch in patches {
-        let Some(index) = props.versions.iter().position(|row| {
-            row.version_span.start == patch.start && row.version_span.end == patch.end
-        }) else {
+        let Some(slot) = central_slot(&props, patch) else {
             return Err(EditFailure::SpanMismatch {
                 file: file.to_owned(),
                 start: patch.start,
                 end: patch.end,
             });
         };
-        targets.push((index, patch));
+        targets.push((slot, patch));
     }
     let (out, applied, skipped) = splice(file, content, patches)?;
     let bumped = std::str::from_utf8(&out).map_err(|_| EditFailure::Parse {
@@ -186,28 +198,38 @@ fn edit_central(
         message: "the patched central props file is not valid UTF-8".to_owned(),
     })?;
     let reparsed = central::parse_central_props(bumped);
-    if reparsed.versions.len() != props.versions.len() {
+    if reparsed.versions.len() != props.versions.len()
+        || reparsed.globals.len() != props.globals.len()
+    {
         return Err(EditFailure::Parse {
             file: file.to_owned(),
             message: format!(
-                "read-back verify: the props file carries {} central rows after the patch, \
-                 expected {} — nothing was mutated",
+                "read-back verify: the props file carries {} central rows and {} global rows \
+                 after the patch, expected {} and {} — nothing was mutated",
                 reparsed.versions.len(),
-                props.versions.len()
+                reparsed.globals.len(),
+                props.versions.len(),
+                props.globals.len()
             ),
         });
     }
-    for (index, patch) in targets {
-        let carries = reparsed
-            .versions
-            .get(index)
-            .is_some_and(|row| row.version == patch.text);
+    for (slot, patch) in targets {
+        let carries = match slot {
+            CentralSlot::Version(index) => reparsed
+                .versions
+                .get(index)
+                .is_some_and(|row| row.version == patch.text),
+            CentralSlot::Global(index) => reparsed
+                .globals
+                .get(index)
+                .is_some_and(|row| row.version == patch.text),
+        };
         if !carries {
             return Err(EditFailure::Parse {
                 file: file.to_owned(),
                 message: format!(
-                    "read-back verify: central row {index} does not carry {:?} after the patch \
-                     — nothing was mutated",
+                    "read-back verify: the patched central row does not carry {:?} after the \
+                     patch — nothing was mutated",
                     patch.text
                 ),
             });
@@ -218,6 +240,29 @@ fn edit_central(
         applied,
         skipped,
     })
+}
+
+/// One editable slot of a `Directory.Packages.props`.
+enum CentralSlot {
+    /// A `<PackageVersion>` row at this index.
+    Version(usize),
+    /// A `<GlobalPackageReference>` row at this index.
+    Global(usize),
+}
+
+/// Maps one patch span onto its central row slot.
+fn central_slot(props: &central::CentralProps, patch: &PlanPatch) -> Option<CentralSlot> {
+    let matches = |row: &central::CentralVersion| {
+        row.version_span.start == patch.start && row.version_span.end == patch.end
+    };
+    if let Some(index) = props.versions.iter().position(matches) {
+        return Some(CentralSlot::Version(index));
+    }
+    props
+        .globals
+        .iter()
+        .position(matches)
+        .map(CentralSlot::Global)
 }
 
 /// True for a `Directory.Packages.props` at any depth (the CPM scope
