@@ -154,3 +154,77 @@ fn a_slotless_project_refuses_any_patch() {
         .expect_err("refuses");
     assert_eq!(err.code(), "E-EDIT-PATCHES");
 }
+
+// --- CPM slice 3: central version edits land in the props file --------
+
+const PROPS: &str = r#"<Project>
+  <PropertyGroup>
+    <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- the central rows -->
+    <PackageVersion Include="Newtonsoft.Json" Version="13.0.3" />
+    <PackageVersion Include="Serilog" Version="3.1.1" />
+  </ItemGroup>
+</Project>
+"#;
+
+/// A patch at a central row's version span swaps the bytes in place;
+/// the props markup around it never moves.
+#[test]
+fn a_central_row_version_swaps_in_place() {
+    let file = RelPath::new("Directory.Packages.props").expect("fixture path");
+    let patches = [patch(PROPS, "13.0.3", "13.0.4")];
+    let out = NuGetAdapter::new()
+        .edit_versions(&file, PROPS.as_bytes(), &patches)
+        .expect("applies");
+    assert_eq!((out.applied, out.skipped), (1, 0));
+    assert_eq!(
+        String::from_utf8(out.content).expect("utf-8"),
+        PROPS.replace("13.0.3", "13.0.4")
+    );
+}
+
+/// A nested `Directory.Packages.props` (the CPM scope file discovery
+/// reads) routes through the same semantic patch.
+#[test]
+fn a_nested_directory_packages_props_edits_the_same_way() {
+    let file = RelPath::new("src/app/Directory.Packages.props").expect("fixture path");
+    let patches = [patch(PROPS, "3.1.1", "3.2.0")];
+    let out = NuGetAdapter::new()
+        .edit_versions(&file, PROPS.as_bytes(), &patches)
+        .expect("applies");
+    assert_eq!((out.applied, out.skipped), (1, 0));
+    assert_eq!(
+        String::from_utf8(out.content).expect("utf-8"),
+        PROPS.replace("3.1.1", "3.2.0")
+    );
+}
+
+/// The second apply of the same central patch is a no-op: the row
+/// already carries the target — skipped, bytes verbatim (I1).
+#[test]
+fn the_second_apply_of_a_central_patch_is_a_noop() {
+    let file = RelPath::new("Directory.Packages.props").expect("fixture path");
+    let patches = [patch(PROPS, "13.0.3", "13.0.4")];
+    let first = NuGetAdapter::new()
+        .edit_versions(&file, PROPS.as_bytes(), &patches)
+        .expect("first apply");
+    let second = NuGetAdapter::new()
+        .edit_versions(&file, &first.content, &patches)
+        .expect("second apply");
+    assert_eq!((second.applied, second.skipped), (0, 1), "already carried");
+    assert_eq!(second.content, first.content, "the bytes are verbatim");
+}
+
+/// A patch that does not land on a central row's version text refuses
+/// (`E-EDIT-PATCHES`) with the props bytes untouched.
+#[test]
+fn a_central_patch_off_the_version_row_refuses() {
+    let file = RelPath::new("Directory.Packages.props").expect("fixture path");
+    let patches = [patch(PROPS, "Serilog", "Serilog2")];
+    let err = NuGetAdapter::new()
+        .edit_versions(&file, PROPS.as_bytes(), &patches)
+        .expect_err("refuses");
+    assert_eq!(err.code(), "E-EDIT-PATCHES");
+}

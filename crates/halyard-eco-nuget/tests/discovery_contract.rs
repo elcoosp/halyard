@@ -18,7 +18,7 @@
 
 use halyard_core::EcosystemAdapter;
 use halyard_core::discover::{DiscoverCtx, DiscoverError, RawVersionSource};
-use halyard_core::package::Ecosystem;
+use halyard_core::package::{Ecosystem, ReqSpec};
 use halyard_eco_nuget::NuGetAdapter;
 
 /// Builds a context from `(path, body)` fixture files.
@@ -543,4 +543,196 @@ fn canonical_rows_publish_and_unpackable_rows_do_not() -> Result<(), Box<dyn std
         row.warnings
     );
     Ok(())
+}
+
+// --- CPM slice 2: `Directory.Packages.props` resolution -----------------
+
+const CENTRAL_PROPS: &str = r#"<Project>
+  <PropertyGroup>
+    <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageVersion Include="Newtonsoft.Json" Version="13.0.3" />
+    <PackageVersion Include="Serilog" Version="3.1.1" />
+  </ItemGroup>
+</Project>
+"#;
+
+const CENTRAL_APP_CSPROJ: &str = r#"<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <PackageId>Contoso.App</PackageId>
+    <PackageVersion>1.2.3</PackageVersion>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Newtonsoft.Json" />
+    <PackageReference Include="Serilog" Version="3.1.1" />
+  </ItemGroup>
+</Project>
+"#;
+
+/// A `<PackageReference>` with no `Version` under
+/// `ManagePackageVersionsCentrally` takes its version from the
+/// `Directory.Packages.props` row, and the edit site is that row's
+/// version text — the project file is not an edit target.
+#[test]
+fn a_versionless_reference_takes_the_central_row_version_and_site() {
+    let ctx = ctx_with(&[
+        ("Directory.Packages.props", CENTRAL_PROPS),
+        ("src/app/App.csproj", CENTRAL_APP_CSPROJ),
+    ]);
+    let rows = NuGetAdapter::new().discover(&ctx).expect("discovery");
+    let app = rows.first().expect("the app row");
+    let dep = app
+        .deps
+        .iter()
+        .find(|dep| dep.name == "Newtonsoft.Json")
+        .expect("the versionless reference resolves");
+    assert_eq!(
+        dep.req,
+        ReqSpec::Other {
+            raw: "13.0.3".to_owned().into()
+        },
+        "the central row's version is the requirement"
+    );
+    assert_eq!(
+        dep.site.file.to_string(),
+        "Directory.Packages.props",
+        "the edit site is the props file, not the csproj"
+    );
+    let span = dep
+        .site
+        .spans
+        .first()
+        .expect("the central row's version span");
+    let start = usize::try_from(span.start).unwrap_or_default();
+    let end = usize::try_from(span.end).unwrap_or_default();
+    assert_eq!(
+        CENTRAL_PROPS.get(start..end),
+        Some("13.0.3"),
+        "the span lands on the trimmed version text in the props file"
+    );
+    assert!(
+        !CENTRAL_APP_CSPROJ.contains("13.0.3"),
+        "the csproj never carries the central version text — the props file is the only edit target"
+    );
+}
+
+/// A reference carrying its own `Version` keeps its own csproj site
+/// even under central management (CPM only fills the version-less rows).
+#[test]
+fn an_explicit_reference_keeps_its_csproj_site_under_cpm() {
+    let ctx = ctx_with(&[
+        ("Directory.Packages.props", CENTRAL_PROPS),
+        ("src/app/App.csproj", CENTRAL_APP_CSPROJ),
+    ]);
+    let rows = NuGetAdapter::new().discover(&ctx).expect("discovery");
+    let app = rows.first().expect("the app row");
+    let dep = app
+        .deps
+        .iter()
+        .find(|dep| dep.name == "Serilog")
+        .expect("the explicit reference");
+    assert_eq!(dep.site.file.to_string(), "src/app/App.csproj");
+    let span = dep.site.spans.first().expect("the csproj version span");
+    let start = usize::try_from(span.start).unwrap_or_default();
+    let end = usize::try_from(span.end).unwrap_or_default();
+    assert_eq!(CENTRAL_APP_CSPROJ.get(start..end), Some("3.1.1"));
+}
+
+/// The switch off — or no props file at all — keeps today's behaviour:
+/// a version-less row emits the empty requirement and no site spans.
+#[test]
+fn central_management_off_or_absent_keeps_the_versionless_row_unresolved() {
+    const OFF: &str = r#"<Project>
+  <PropertyGroup>
+    <ManagePackageVersionsCentrally>false</ManagePackageVersionsCentrally>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageVersion Include="Newtonsoft.Json" Version="13.0.3" />
+  </ItemGroup>
+</Project>
+"#;
+    for files in [
+        vec![
+            ("Directory.Packages.props", OFF),
+            ("App.csproj", CENTRAL_APP_CSPROJ),
+        ],
+        vec![("App.csproj", CENTRAL_APP_CSPROJ)],
+    ] {
+        let ctx = ctx_with(&files);
+        let rows = NuGetAdapter::new().discover(&ctx).expect("discovery");
+        let app = rows.first().expect("the app row");
+        let dep = app
+            .deps
+            .iter()
+            .find(|dep| dep.name == "Newtonsoft.Json")
+            .expect("the versionless reference");
+        assert!(dep.raw.is_empty(), "no version is borrowed");
+        assert_eq!(dep.site.file.to_string(), "App.csproj");
+        assert!(dep.site.spans.is_empty(), "no edit site");
+    }
+}
+
+/// The nearest `Directory.Packages.props` walking up from the project
+/// directory scopes the resolution (a nested props file wins over the
+/// repository root's).
+#[test]
+fn the_nearest_directory_packages_props_scopes_the_resolution() {
+    let root_props = CENTRAL_PROPS.replace("13.0.3", "12.0.1");
+    let nested_props = CENTRAL_PROPS.replace("13.0.3", "14.0.0");
+    let lib = LIB_CSPROJ.replace("2.0.0", "2.1.0");
+    let ctx = ctx_with(&[
+        ("Directory.Packages.props", root_props.as_str()),
+        ("src/app/Directory.Packages.props", nested_props.as_str()),
+        ("src/app/App.csproj", CENTRAL_APP_CSPROJ),
+        ("src/lib/Lib.csproj", lib.as_str()),
+    ]);
+    let rows = NuGetAdapter::new().discover(&ctx).expect("discovery");
+    let app = rows.first().expect("the app row");
+    let app_dep = app
+        .deps
+        .iter()
+        .find(|dep| dep.name == "Newtonsoft.Json")
+        .expect("the app's versionless reference");
+    assert_eq!(
+        app_dep.raw,
+        halyard_core::BString::from("14.0.0"),
+        "the nested props wins"
+    );
+    assert_eq!(
+        app_dep.site.file.to_string(),
+        "src/app/Directory.Packages.props"
+    );
+}
+
+/// A conditioned central row is consumed unmodeled and never resolves a
+/// reference behind the caller's back.
+#[test]
+fn a_conditioned_central_row_does_not_resolve() {
+    let props = r#"<Project>
+  <PropertyGroup>
+    <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageVersion Include="Newtonsoft.Json" Condition="'$(Ci)' == 'true'" Version="13.0.3" />
+  </ItemGroup>
+</Project>
+"#;
+    let ctx = ctx_with(&[
+        ("Directory.Packages.props", props),
+        ("App.csproj", CENTRAL_APP_CSPROJ),
+    ]);
+    let rows = NuGetAdapter::new().discover(&ctx).expect("discovery");
+    let app = rows.first().expect("the app row");
+    let dep = app
+        .deps
+        .iter()
+        .find(|dep| dep.name == "Newtonsoft.Json")
+        .expect("the versionless reference");
+    assert!(
+        dep.raw.is_empty(),
+        "no version is borrowed from a conditioned row"
+    );
+    assert!(dep.site.spans.is_empty(), "no edit site");
 }

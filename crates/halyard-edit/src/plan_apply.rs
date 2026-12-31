@@ -387,6 +387,9 @@ fn adapter_for<'a>(
                 // M8 (ADR-0064): the blood adapter's tag-only seam owns
                 // the package.blood / workspace.blood grammar.
                 "package.blood" | "workspace.blood" => Some("blood"),
+                // CPM slice 3: the nuget adapter's semantic patch owns
+                // the central `PackageVersion` row versions.
+                "Directory.Packages.props" => Some("nuget"),
                 _ => None,
             };
             by_name
@@ -465,4 +468,47 @@ pub struct DryPatch {
     pub end: u32,
     /// Replacement text.
     pub text: String,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use halyard_core::discover::{DiscoverCtx, DiscoverError, EcosystemAdapter, RawPackage};
+
+    /// A minimal adapter standing in for the nuget one (the routing
+    /// claim is the adapter id, not the patch).
+    struct StubAdapter;
+
+    impl EcosystemAdapter for StubAdapter {
+        fn id(&self) -> &'static str {
+            "nuget"
+        }
+        fn discover(&self, _ctx: &DiscoverCtx) -> Result<Vec<RawPackage>, DiscoverError> {
+            Ok(Vec::new())
+        }
+        fn edit_versions(
+            &self,
+            _file: &RelPath,
+            _content: &[u8],
+            _patches: &[halyard_core::plan::PlanPatch],
+        ) -> Result<halyard_core::edit::EditOutcome, halyard_core::edit::EditFailure> {
+            unreachable!("edit_versions is not exercised by the routing test")
+        }
+    }
+
+    /// CPM slice 3: a `Directory.Packages.props` at the root or nested
+    /// routes to the nuget adapter's semantic patch.
+    #[test]
+    fn the_central_props_file_routes_to_the_nuget_adapter() {
+        let adapters: [&dyn EcosystemAdapter; 1] = [&StubAdapter];
+        let workspace = Workspace::new();
+        for path in [
+            "Directory.Packages.props",
+            "src/app/Directory.Packages.props",
+        ] {
+            let file = RelPath::new(path).expect("a valid rel path");
+            let routed = adapter_for(&workspace, &file, &adapters);
+            assert_eq!(routed.map(EcosystemAdapter::id), Some("nuget"), "{path}");
+        }
+    }
 }

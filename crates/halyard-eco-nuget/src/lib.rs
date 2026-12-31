@@ -134,6 +134,25 @@ impl EcosystemAdapter for NuGetAdapter {
                 || path.ends_with("/Directory.Build.targets")
         });
 
+        // The central package management files (CPM): every
+        // `Directory.Packages.props` in the tree, parsed once. A
+        // project resolves its nearest one walking up its directory
+        // (the NuGet scope rule), and only a version-less
+        // `<PackageReference>` row under `ManagePackageVersionsCentrally`
+        // borrows the row's version.
+        let mut central: std::collections::BTreeMap<String, central::CentralProps> =
+            std::collections::BTreeMap::new();
+        for path in ctx.tree().filter(|path| {
+            *path == "Directory.Packages.props" || path.ends_with("/Directory.Packages.props")
+        }) {
+            let bytes = ctx.file(path).ok_or_else(|| DiscoverError::Io {
+                path: path.to_owned(),
+                message: "the central props file left the committed tree mid-discovery".to_owned(),
+            })?;
+            let text = utf8(bytes, path)?;
+            central.insert(path.to_owned(), central::parse_central_props(text));
+        }
+
         let mut parsed: Vec<Parsed> = Vec::new();
         for path in &paths {
             let bytes = ctx.file(path).ok_or_else(|| DiscoverError::Io {
@@ -163,7 +182,8 @@ impl EcosystemAdapter for NuGetAdapter {
 
         let mut packages = Vec::new();
         for project in &parsed {
-            if let Some(row) = row(project, &identities, ctx, shared_props)? {
+            let central_scope = nearest_central(&project.dir, &central);
+            if let Some(row) = row(project, &identities, ctx, shared_props, central_scope)? {
                 packages.push(row);
             }
         }
@@ -192,6 +212,30 @@ fn identity_of(project: &Parsed) -> &str {
     project.stem.as_str()
 }
 
+/// The nearest `Directory.Packages.props` to a project directory (the
+/// directory itself first, then each ancestor up to the repository
+/// root) — the CPM scope rule.
+fn nearest_central<'a>(
+    dir: &str,
+    central: &'a std::collections::BTreeMap<String, central::CentralProps>,
+) -> Option<(&'a str, &'a central::CentralProps)> {
+    let mut scope = dir;
+    loop {
+        let candidate = if scope.is_empty() {
+            "Directory.Packages.props".to_owned()
+        } else {
+            format!("{scope}/Directory.Packages.props")
+        };
+        if let Some((path, props)) = central.get_key_value(&candidate) {
+            return Some((path.as_str(), props));
+        }
+        if scope.is_empty() {
+            return None;
+        }
+        scope = scope.rsplit_once('/').map_or("", |(parent, _)| parent);
+    }
+}
+
 /// Builds one raw package row from a parsed project (§6.1 merge row);
 /// `None` for the declines (a classic project file, a conditioned
 /// root).
@@ -200,6 +244,7 @@ fn row(
     identities: &std::collections::BTreeMap<String, String>,
     ctx: &DiscoverCtx,
     shared_props: bool,
+    central_scope: Option<(&str, &central::CentralProps)>,
 ) -> Result<Option<RawPackage>, DiscoverError> {
     let csproj = &project.csproj;
     if csproj.conditioned_root {
@@ -246,7 +291,15 @@ fn row(
     // `Version` → the `VersionPrefix`/`VersionSuffix` composite → none.
     let manifest = rel_path(&project.manifest)?;
     let (version_value, version_site) = resolve_version(csproj, &manifest, &owner, &mut warnings);
-    let deps = reference_deps(project, identities, ctx, &manifest, &owner, &mut warnings)?;
+    let deps = reference_deps(
+        project,
+        identities,
+        ctx,
+        &manifest,
+        &owner,
+        central_scope,
+        &mut warnings,
+    )?;
 
     Ok(Some(RawPackage {
         name: owner,
@@ -341,9 +394,10 @@ fn reference_deps(
     ctx: &DiscoverCtx,
     manifest: &RelPath,
     owner: &str,
+    central_scope: Option<(&str, &central::CentralProps)>,
     warnings: &mut Vec<DiscoveryWarning>,
 ) -> Result<Vec<RawDep>, DiscoverError> {
-    let mut deps = package_reference_deps(project, manifest, owner, warnings);
+    let mut deps = package_reference_deps(project, manifest, owner, central_scope, warnings)?;
     project_reference_deps(
         project, identities, ctx, manifest, owner, &mut deps, warnings,
     )?;
@@ -352,12 +406,17 @@ fn reference_deps(
 
 /// The `<PackageReference>` rows: registry-resolved, always external —
 /// the range text rides verbatim (`ReqSpec::Other`, the Maven posture).
+/// A version-less row under `ManagePackageVersionsCentrally` takes the
+/// version of its `Directory.Packages.props` row, and the edit site is
+/// that row's version text (the `.csproj` keeps its bytes).
 fn package_reference_deps(
     project: &Parsed,
     manifest: &RelPath,
     owner: &str,
+    central_scope: Option<(&str, &central::CentralProps)>,
     warnings: &mut Vec<DiscoveryWarning>,
-) -> Vec<RawDep> {
+) -> Result<Vec<RawDep>, DiscoverError> {
+    let central = central_scope.filter(|(_, props)| props.manage_centrally);
     let mut deps = Vec::new();
     for row in &project.csproj.package_refs {
         let Some(include) = row.include.as_ref() else {
@@ -370,29 +429,50 @@ fn package_reference_deps(
             });
             continue;
         };
-        let raw = row
-            .version
-            .as_ref()
-            .map_or(String::new(), |version| version.text.clone());
-        let spans = row
-            .version
-            .as_ref()
-            .map_or_else(Vec::new, |version| vec![version.span]);
+        let central_row = if let (None, Some((path, props))) = (row.version.as_ref(), central) {
+            props
+                .version_of(&include.text)
+                .map(|version| (path, version))
+        } else {
+            None
+        };
+        let (raw, site) = if let Some((path, version)) = central_row {
+            (
+                version.version.clone(),
+                ManifestSite {
+                    file: rel_path(path)?,
+                    spans: vec![version.version_span],
+                },
+            )
+        } else {
+            let raw = row
+                .version
+                .as_ref()
+                .map_or(String::new(), |version| version.text.clone());
+            let spans = row
+                .version
+                .as_ref()
+                .map_or_else(Vec::new, |version| vec![version.span]);
+            (
+                raw,
+                ManifestSite {
+                    file: manifest.clone(),
+                    spans,
+                },
+            )
+        };
         deps.push(RawDep {
             name: include.text.clone(),
             kind: DepKind::Normal,
             req: ReqSpec::Other {
                 raw: halyard_core::BString::from(raw.as_str()),
             },
-            site: ManifestSite {
-                file: manifest.clone(),
-                spans,
-            },
+            site,
             raw: halyard_core::BString::from(raw.as_str()),
             internal: false,
         });
     }
-    deps
+    Ok(deps)
 }
 
 /// The `<ProjectReference>` rows: the path-proven internal edge — the
