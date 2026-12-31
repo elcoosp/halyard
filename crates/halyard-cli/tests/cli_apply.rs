@@ -358,3 +358,135 @@ fn apply_rewrites_the_gemspec_version_of_a_rubygems_repository() -> Result<(), B
     );
     Ok(())
 }
+
+// ---------------------------------------------------------------------------
+// CPM (slices 2-6): the end-to-end gate — a workspace with a central
+// `Directory.Packages.props` row and a version-less `<PackageReference>`
+// runs through real discovery → plan → apply. The member bump cascades
+// the pinned project, the central row is rewritten in place, and the
+// version-less reference row keeps every byte.
+// ---------------------------------------------------------------------------
+
+/// A nuget CPM workspace: the member `src/lib/Lib.csproj` (`PackageId`
+/// Contoso.Lib, 1.2.3) and `src/app/App.csproj` (`PackageId` Contoso.App,
+/// 1.0.0, version-less `PackageReference` on the member) share one central
+/// row in the root `Directory.Packages.props`. A feat commit touching
+/// only the member drives the plan.
+fn build_nuget_cpm_workspace(label: &str) -> Result<GitFixture, BoxError> {
+    let dir = fixture_dir(label)?;
+    let mut fx = GitFixture::init_in(&dir)?;
+    let scaffold = vec![
+        (
+            "Directory.Packages.props".to_owned(),
+            concat!(
+                "<Project>\n",
+                "  <PropertyGroup>\n",
+                "    <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>\n",
+                "  </PropertyGroup>\n",
+                "  <ItemGroup>\n",
+                "    <PackageVersion Include=\"Contoso.Lib\" Version=\"1.2.3\" />\n",
+                "  </ItemGroup>\n",
+                "</Project>\n",
+            )
+            .to_owned(),
+        ),
+        (
+            "src/lib/Lib.csproj".to_owned(),
+            concat!(
+                "<Project Sdk=\"Microsoft.NET.Sdk\">\n",
+                "  <PropertyGroup>\n",
+                "    <TargetFramework>net10.0</TargetFramework>\n",
+                "    <PackageId>Contoso.Lib</PackageId>\n",
+                "    <PackageVersion>1.2.3</PackageVersion>\n",
+                "  </PropertyGroup>\n",
+                "</Project>\n",
+            )
+            .to_owned(),
+        ),
+        (
+            "src/app/App.csproj".to_owned(),
+            concat!(
+                "<Project Sdk=\"Microsoft.NET.Sdk\">\n",
+                "  <PropertyGroup>\n",
+                "    <TargetFramework>net10.0</TargetFramework>\n",
+                "    <PackageId>Contoso.App</PackageId>\n",
+                "    <PackageVersion>1.0.0</PackageVersion>\n",
+                "  </PropertyGroup>\n",
+                "  <ItemGroup>\n",
+                "    <PackageReference Include=\"Contoso.Lib\" />\n",
+                "  </ItemGroup>\n",
+                "</Project>\n",
+            )
+            .to_owned(),
+        ),
+    ];
+    fx.commit_with(&CommitSpec::files(
+        scaffold,
+        "chore: scaffold cpm workspace",
+    ))?;
+    fx.commit_with(&CommitSpec::files(
+        vec![(
+            "src/lib/README.md".to_owned(),
+            "the lib changes\n".to_owned(),
+        )],
+        "feat: the lib changes",
+    ))?;
+    Ok(fx)
+}
+
+/// `halyard apply` on the CPM workspace: the member bumps 1.2.3 → 1.3.0,
+/// the pinned dependent cascades 1.0.0 → 1.0.1, the central row is
+/// rewritten in place to 1.3.0, and the version-less reference row
+/// keeps every byte.
+#[test]
+fn apply_rewrites_the_central_row_and_cascades_the_pinned_project() -> Result<(), BoxError> {
+    let fx = build_nuget_cpm_workspace("nuget-cpm")?;
+    let (ok, out) = halyard(fx.root(), &["apply"])?;
+    assert!(ok, "apply failed: {out}");
+    let props = std::fs::read_to_string(fx.root().join("Directory.Packages.props"))?;
+    assert!(
+        props.contains("<PackageVersion Include=\"Contoso.Lib\" Version=\"1.3.0\" />"),
+        "the central row moved to the member's new version: {props}"
+    );
+    assert!(
+        props.contains("    <PackageVersion Include=\"Contoso.Lib\""),
+        "the central markup never moves: {props}"
+    );
+    let lib = std::fs::read_to_string(fx.root().join("src/lib/Lib.csproj"))?;
+    assert!(
+        lib.contains("<PackageVersion>1.3.0</PackageVersion>"),
+        "the member's own version moved: {lib}"
+    );
+    let app = std::fs::read_to_string(fx.root().join("src/app/App.csproj"))?;
+    assert!(
+        app.contains("<PackageVersion>1.0.1</PackageVersion>"),
+        "the pinned dependent cascaded a patch: {app}"
+    );
+    assert!(
+        app.contains("    <PackageReference Include=\"Contoso.Lib\" />"),
+        "the version-less reference row keeps every byte: {app}"
+    );
+    let status = Command::new("git")
+        .arg("-C")
+        .arg(fx.root())
+        .args(["status", "--porcelain"])
+        .output()?;
+    let changed = String::from_utf8_lossy(&status.stdout);
+    let mut files: Vec<&str> = changed
+        .lines()
+        .filter_map(|line| line.get(3..))
+        .collect::<Vec<_>>();
+    files.sort_unstable();
+    assert_eq!(
+        files,
+        vec![
+            "Directory.Packages.props",
+            "src/app/App.csproj",
+            "src/app/CHANGELOG.md",
+            "src/lib/CHANGELOG.md",
+            "src/lib/Lib.csproj"
+        ],
+        "only the two projects, their changelogs and the central props changed: {changed}"
+    );
+    Ok(())
+}

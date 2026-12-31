@@ -8,7 +8,8 @@
 //!    `pyproject.toml`, `go.mod`/`go.work`, `pom.xml`,
 //!    `build.gradle`/`build.gradle.kts`, SDK-style `.csproj`,
 //!    `pubspec.yaml`, `.gemspec`, `Dockerfile`, `package.blood`/
-//!    `workspace.blood`) plus the config-declared
+//!    `workspace.blood`, `Directory.Packages.props`) plus the
+//!    config-declared
 //!    `[[generic]]` version files (M8 ADR-0062) into a [`DiscoverCtx`];
 //!    no subprocess is ever spawned
 //!    (invariant I6).
@@ -480,7 +481,12 @@ pub fn collect_ctx(
             || rel == "package.blood"
             || rel.ends_with("/package.blood")
             || rel == "workspace.blood"
-            || rel.ends_with("/workspace.blood");
+            || rel.ends_with("/workspace.blood")
+            // CPM slice 6: the nuget adapter's central package
+            // management files — every `Directory.Packages.props` joins
+            // the walk (root and nested, the NuGet scope rule).
+            || rel == "Directory.Packages.props"
+            || rel.ends_with("/Directory.Packages.props");
         if !is_manifest {
             continue;
         }
