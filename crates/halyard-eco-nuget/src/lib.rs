@@ -2,7 +2,8 @@
 //! cell — the next listed cell after the shipped `Maven/Gradle` half
 //! (ADR-0058), ADR-0059).
 //!
-//! Parses SDK-style `.csproj` with the hand-rolled scanner of
+//! Parses SDK-style project files (`.csproj`, `.vbproj`, `.fsproj`)
+//! with the hand-rolled scanner of
 //! [`grammar`] at the VERIFIED reference grammar
 //! (`docs/research/nuget-grammars.md`, from `learn.microsoft.com`: the
 //! pack-target property table, the package-versioning reference, the
@@ -118,12 +119,12 @@ impl EcosystemAdapter for NuGetAdapter {
     }
 
     fn discover(&self, ctx: &DiscoverCtx) -> Result<Vec<RawPackage>, DiscoverError> {
-        // The candidate manifests: every `.csproj` the committed tree
-        // carries, in the context's sorted order (§6.1 merge
-        // determinism).
+        // The candidate manifests: every SDK-style project file
+        // (`.csproj`/`.vbproj`/`.fsproj`) the committed tree carries, in
+        // the context's sorted order (§6.1 merge determinism).
         let paths: Vec<String> = ctx
             .tree()
-            .filter(|path| path.ends_with(".csproj"))
+            .filter(|path| is_project_file(path))
             .map(ToOwned::to_owned)
             .collect();
         if paths.is_empty() {
@@ -576,10 +577,11 @@ fn project_reference_deps(
                     .to_owned(),
             });
         };
-        if !resolved.to_ascii_lowercase().ends_with(".csproj") {
-            // The Include grammar names project files; a non-csproj
-            // project file (a `.vbproj`/`.fsproj`) is an unmodeled
-            // ecosystem shape (recorded-open) — warned, not refused.
+        if !is_project_file(&resolved) {
+            // The Include grammar names project files; anything that is
+            // not an SDK-style project file (`.csproj`/`.vbproj`/
+            // `.fsproj`) is an unmodeled ecosystem shape — warned, not
+            // refused.
             warnings.push(DiscoveryWarning {
                 code: "ignored-section",
                 subject: owner.to_owned(),
@@ -676,7 +678,23 @@ fn stem_of(manifest_path: &str) -> String {
     let file = manifest_path
         .rsplit_once('/')
         .map_or(manifest_path, |(_, f)| f);
-    file.strip_suffix(".csproj").unwrap_or(file).to_owned()
+    file.rsplit_once('.')
+        .filter(|(_, extension)| is_project_extension(extension))
+        .map_or_else(|| file.to_owned(), |(stem, _)| stem.to_owned())
+}
+
+/// True for an SDK-style project file name (the `MSBuild` project types
+/// the nuget adapter plans).
+fn is_project_file(path: &str) -> bool {
+    path.rsplit_once('.')
+        .is_some_and(|(_, extension)| is_project_extension(extension))
+}
+
+/// True for the lowercased project-file extension.
+fn is_project_extension(extension: &str) -> bool {
+    extension.eq_ignore_ascii_case("csproj")
+        || extension.eq_ignore_ascii_case("vbproj")
+        || extension.eq_ignore_ascii_case("fsproj")
 }
 
 fn utf8<'a>(bytes: &'a [u8], file: &str) -> Result<&'a str, DiscoverError> {

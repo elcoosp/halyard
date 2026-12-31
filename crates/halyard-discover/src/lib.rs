@@ -464,8 +464,11 @@ pub fn collect_ctx(
             || rel.ends_with("/settings.gradle")
             || rel.ends_with("/settings.gradle.kts")
             // M8 (ADR-0059): the nuget adapter owns the SDK-style
-            // `.csproj` grammar — every project file joins the walk.
+            // project-file grammar — `.csproj`, `.vbproj` and `.fsproj`
+            // all join the walk.
             || rel.ends_with(".csproj")
+            || rel.ends_with(".vbproj")
+            || rel.ends_with(".fsproj")
             // M8 (ADR-0061): the rubygems adapter owns the `.gemspec`
             // grammar — every gemspec file joins the walk.
             || rel.ends_with(".gemspec")

@@ -395,8 +395,12 @@ fn adapter_for<'a>(
             by_name
                 .or_else(|| {
                     // M8 (ADR-0059): every SDK-style project file
-                    // routes to the nuget adapter's semantic patch.
-                    file.as_str().ends_with(".csproj").then_some("nuget")
+                    // (`.csproj`, `.vbproj`, `.fsproj`) routes to the
+                    // nuget adapter's semantic patch.
+                    (file.as_str().ends_with(".csproj")
+                        || file.as_str().ends_with(".vbproj")
+                        || file.as_str().ends_with(".fsproj"))
+                    .then_some("nuget")
                 })
                 .or_else(|| {
                     // M8 (ADR-0058 continued): every nested
@@ -505,6 +509,15 @@ mod tests {
         for path in [
             "Directory.Packages.props",
             "src/app/Directory.Packages.props",
+        ] {
+            let file = RelPath::new(path).expect("a valid rel path");
+            let routed = adapter_for(&workspace, &file, &adapters);
+            assert_eq!(routed.map(EcosystemAdapter::id), Some("nuget"), "{path}");
+        }
+        for path in [
+            "src/app/App.csproj",
+            "src/app/App.vbproj",
+            "src/app/App.fsproj",
         ] {
             let file = RelPath::new(path).expect("a valid rel path");
             let routed = adapter_for(&workspace, &file, &adapters);

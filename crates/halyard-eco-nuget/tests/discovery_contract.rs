@@ -1202,3 +1202,51 @@ fn an_unmodeled_element_body_metadata_shadows_the_row_version() {
     );
     assert!(dep.site.spans.is_empty(), "no edit site");
 }
+
+// --- SDK-style VB/F# project files -------------------------------------
+
+/// SDK-style `.vbproj` and `.fsproj` projects are nuget manifests like
+/// `.csproj`: the identity falls to the file stem and a `ProjectReference`
+/// across project languages is the proven-internal edge.
+#[test]
+fn sdk_style_vbproj_and_fsproj_projects_are_nuget_manifests() {
+    const LIB_VB: &str = r#"<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <PackageVersion>2.0.0</PackageVersion>
+  </PropertyGroup>
+</Project>
+"#;
+    const APP_FS: &str = r#"<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <PackageVersion>1.0.0</PackageVersion>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\lib\Lib.vbproj" />
+  </ItemGroup>
+</Project>
+"#;
+    let ctx = ctx_with(&[
+        ("src/lib/Lib.vbproj", LIB_VB),
+        ("src/app/App.fsproj", APP_FS),
+    ]);
+    let rows = NuGetAdapter::new().discover(&ctx).expect("discovery");
+    assert_eq!(rows.len(), 2, "both SDK-style projects are rows");
+    let app = rows.first().expect("the app row");
+    let lib = rows.get(1).expect("the lib row");
+    assert_eq!(app.name, "App", "the .fsproj identity is the file stem");
+    assert_eq!(app.manifest, "src/app/App.fsproj");
+    assert_eq!(lib.name, "Lib", "the .vbproj identity is the file stem");
+    assert_eq!(
+        lib.version
+            .as_ref()
+            .map(std::string::ToString::to_string)
+            .as_deref(),
+        Some("2.0.0")
+    );
+    let edge = app
+        .deps
+        .iter()
+        .find(|dep| dep.internal)
+        .expect("the cross-language project reference is internal");
+    assert_eq!(edge.name, "Lib", "the edge names the member identity");
+}
