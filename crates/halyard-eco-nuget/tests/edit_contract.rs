@@ -228,3 +228,22 @@ fn a_central_patch_off_the_version_row_refuses() {
         .expect_err("refuses");
     assert_eq!(err.code(), "E-EDIT-PATCHES");
 }
+
+/// A patch aimed at a commented-out central row refuses: the comment is
+/// not an editable slot (a bump must never rewrite a dead row).
+#[test]
+fn a_patch_aimed_at_a_commented_row_refuses() {
+    let props = r#"<Project>
+  <ItemGroup>
+    <PackageVersion Include="Serilog" Version="3.1.1" />
+    <!-- <PackageVersion Include="Serilog" Version="2.0.0" /> -->
+  </ItemGroup>
+</Project>
+"#;
+    let file = RelPath::new("Directory.Packages.props").expect("fixture path");
+    let patches = [patch(props, "2.0.0", "2.0.1")];
+    let err = NuGetAdapter::new()
+        .edit_versions(&file, props.as_bytes(), &patches)
+        .expect_err("refuses");
+    assert_eq!(err.code(), "E-EDIT-PATCHES");
+}

@@ -134,18 +134,18 @@ fn edit_central(
         message: "the central props file is not valid UTF-8".to_owned(),
     })?;
     let props = central::parse_central_props(text);
+    let mut targets = Vec::with_capacity(patches.len());
     for patch in patches {
-        let matches = props
-            .versions
-            .iter()
-            .any(|row| row.version_span.start == patch.start && row.version_span.end == patch.end);
-        if !matches {
+        let Some(index) = props.versions.iter().position(|row| {
+            row.version_span.start == patch.start && row.version_span.end == patch.end
+        }) else {
             return Err(EditFailure::SpanMismatch {
                 file: file.to_owned(),
                 start: patch.start,
                 end: patch.end,
             });
-        }
+        };
+        targets.push((index, patch));
     }
     let (out, applied, skipped) = splice(file, content, patches)?;
     let bumped = std::str::from_utf8(&out).map_err(|_| EditFailure::Parse {
@@ -164,17 +164,17 @@ fn edit_central(
             ),
         });
     }
-    for patch in patches {
-        if !reparsed
+    for (index, patch) in targets {
+        let carries = reparsed
             .versions
-            .iter()
-            .any(|row| row.version == patch.text)
-        {
+            .get(index)
+            .is_some_and(|row| row.version == patch.text);
+        if !carries {
             return Err(EditFailure::Parse {
                 file: file.to_owned(),
                 message: format!(
-                    "read-back verify: no central row carries {:?} after the patch — nothing \
-                     was mutated",
+                    "read-back verify: central row {index} does not carry {:?} after the patch \
+                     — nothing was mutated",
                     patch.text
                 ),
             });

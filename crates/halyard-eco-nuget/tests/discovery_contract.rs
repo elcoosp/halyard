@@ -736,3 +736,126 @@ fn a_conditioned_central_row_does_not_resolve() {
     );
     assert!(dep.site.spans.is_empty(), "no edit site");
 }
+
+/// A commented central row is not live: the live row wins, and a file
+/// whose only row is commented resolves nothing.
+#[test]
+fn a_commented_central_row_never_resolves() {
+    let props = r#"<Project>
+  <PropertyGroup>
+    <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageVersion Include="Serilog" Version="3.1.1" />
+    <!-- <PackageVersion Include="Serilog" Version="2.0.0" /> -->
+  </ItemGroup>
+</Project>
+"#;
+    let serilog_ref = r#"<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup><PackageId>Contoso.App</PackageId><PackageVersion>1.2.3</PackageVersion></PropertyGroup>
+  <ItemGroup><PackageReference Include="Serilog" /></ItemGroup>
+</Project>
+"#;
+    let ctx = ctx_with(&[
+        ("Directory.Packages.props", props),
+        ("App.csproj", serilog_ref),
+    ]);
+    let rows = NuGetAdapter::new().discover(&ctx).expect("discovery");
+    let app = rows.first().expect("the app row");
+    let dep = app
+        .deps
+        .iter()
+        .find(|dep| dep.name == "Serilog")
+        .expect("the reference");
+    assert_eq!(
+        dep.req,
+        ReqSpec::Other {
+            raw: "3.1.1".to_owned().into()
+        },
+        "the commented row never wins"
+    );
+
+    let only_commented = r#"<Project>
+  <PropertyGroup>
+    <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- <PackageVersion Include="Newtonsoft.Json" Version="13.0.3" /> -->
+  </ItemGroup>
+</Project>
+"#;
+    let ctx = ctx_with(&[
+        ("Directory.Packages.props", only_commented),
+        ("App.csproj", CENTRAL_APP_CSPROJ),
+    ]);
+    let rows = NuGetAdapter::new().discover(&ctx).expect("discovery");
+    let app = rows.first().expect("the app row");
+    let dep = app
+        .deps
+        .iter()
+        .find(|dep| dep.name == "Newtonsoft.Json")
+        .expect("the versionless reference");
+    assert!(dep.raw.is_empty(), "a commented row resolves nothing");
+    assert!(dep.site.spans.is_empty(), "no edit site");
+}
+
+/// A row inside a conditioned `<ItemGroup>` inherits the condition and
+/// never resolves a reference.
+#[test]
+fn a_group_conditioned_central_row_never_resolves() {
+    let props = r#"<Project>
+  <PropertyGroup>
+    <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageVersion Include="Newtonsoft.Json" Version="13.0.3" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(TargetFramework)' == 'net8.0'">
+    <PackageVersion Include="Newtonsoft.Json" Version="12.0.1" />
+  </ItemGroup>
+</Project>
+"#;
+    let ctx = ctx_with(&[
+        ("Directory.Packages.props", props),
+        ("App.csproj", CENTRAL_APP_CSPROJ),
+    ]);
+    let rows = NuGetAdapter::new().discover(&ctx).expect("discovery");
+    let app = rows.first().expect("the app row");
+    let dep = app
+        .deps
+        .iter()
+        .find(|dep| dep.name == "Newtonsoft.Json")
+        .expect("the versionless reference");
+    assert_eq!(
+        dep.req,
+        ReqSpec::Other {
+            raw: "13.0.3".to_owned().into()
+        },
+        "the unconditioned row governs; the conditioned group's row is unmodeled"
+    );
+}
+
+/// `NuGet` package identities are case-insensitive: a reference spelled
+/// in another case still takes the central row.
+#[test]
+fn the_central_lookup_ignores_case() {
+    let csproj = CENTRAL_APP_CSPROJ.replace("Newtonsoft.Json", "newtonsoft.json");
+    let ctx = ctx_with(&[
+        ("Directory.Packages.props", CENTRAL_PROPS),
+        ("App.csproj", csproj.as_str()),
+    ]);
+    let rows = NuGetAdapter::new().discover(&ctx).expect("discovery");
+    let app = rows.first().expect("the app row");
+    let dep = app
+        .deps
+        .iter()
+        .find(|dep| dep.name == "newtonsoft.json")
+        .expect("the versionless reference");
+    assert_eq!(
+        dep.req,
+        ReqSpec::Other {
+            raw: "13.0.3".to_owned().into()
+        },
+        "the central lookup ignores case"
+    );
+}

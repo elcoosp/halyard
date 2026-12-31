@@ -35,19 +35,24 @@ pub struct CentralProps {
 
 impl CentralProps {
     /// The last row for `name` — the one `MSBuild`'s last-wins evaluation
-    /// keeps.
+    /// keeps. `NuGet` package identities are case-insensitive.
     pub fn version_of(&self, name: &str) -> Option<&CentralVersion> {
-        self.versions.iter().rev().find(|row| row.include == name)
+        self.versions
+            .iter()
+            .rev()
+            .find(|row| row.include.eq_ignore_ascii_case(name))
     }
 }
 
 /// Parses a `Directory.Packages.props` text at the subset CPM uses.
+/// Comments are blanked first: a commented row or switch is not live.
 pub fn parse_central_props(text: &str) -> CentralProps {
+    let masked = mask_comments(text);
     let mut props = CentralProps {
-        manage_centrally: switch_is_true(text, "ManagePackageVersionsCentrally"),
+        manage_centrally: switch_is_true(&masked, "ManagePackageVersionsCentrally"),
         ..CentralProps::default()
     };
-    let mut rest = text;
+    let mut rest = masked.as_str();
     let mut consumed = 0usize;
     while let Some(start) = rest.find("<PackageVersion") {
         let Some(end) = rest.get(start..).and_then(|s| s.find('>')) else {
@@ -57,8 +62,11 @@ pub fn parse_central_props(text: &str) -> CentralProps {
         let base = consumed + start;
         let include = attribute(tag, base, "Include");
         let version = attribute(tag, base, "Version");
+        let inherited = in_conditioned_group(&masked, base);
         match (include, version) {
-            (Some((include, _)), Some((version, span))) if !tag.contains("Condition") => {
+            (Some((include, _)), Some((version, span)))
+                if !tag.contains("Condition") && !inherited =>
+            {
                 props.versions.push(CentralVersion {
                     include,
                     version,
@@ -72,6 +80,48 @@ pub fn parse_central_props(text: &str) -> CentralProps {
         rest = rest.get(start + end..).unwrap_or_default();
     }
     props
+}
+
+/// Replaces every XML comment's bytes with spaces — same length, so the
+/// offsets still index the original text.
+fn mask_comments(text: &str) -> String {
+    let mut out = text.as_bytes().to_vec();
+    let mut from = 0usize;
+    while let Some(relative) = text.get(from..).and_then(|rest| rest.find("<!--")) {
+        let start = from + relative;
+        let close = text
+            .get(start..)
+            .and_then(|rest| rest.find("-->"))
+            .map_or(text.len(), |relative| start + relative + 3);
+        for byte in out.get_mut(start..close).into_iter().flatten() {
+            if *byte != b'\n' {
+                *byte = b' ';
+            }
+        }
+        from = close;
+    }
+    String::from_utf8(out).unwrap_or_else(|_| text.to_owned())
+}
+
+/// True when the `<PackageVersion>` row at `at` sits inside an
+/// `<ItemGroup Condition="...">` — the condition is inherited onto the
+/// rows (nothing inside a conditioned group is a live row).
+fn in_conditioned_group(text: &str, at: usize) -> bool {
+    let Some(before) = text.get(..at) else {
+        return false;
+    };
+    let Some(open_at) = before.rfind("<ItemGroup") else {
+        return false;
+    };
+    if before
+        .rfind("</ItemGroup>")
+        .is_some_and(|close| close > open_at)
+    {
+        return false;
+    }
+    before
+        .get(open_at..)
+        .is_some_and(|open| open.contains("Condition"))
 }
 
 /// True when `<Name>true</Name>` appears (the boolean is trimmed and
@@ -151,6 +201,57 @@ mod tests {
         assert!(
             !props.manage_centrally,
             "no switch means not centrally managed"
+        );
+    }
+
+    #[test]
+    fn commented_rows_and_switch_are_not_live() {
+        let text = r#"<Project>
+  <!-- <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally> -->
+  <ItemGroup>
+    <PackageVersion Include="Serilog" Version="3.1.1" />
+    <!-- <PackageVersion Include="Serilog" Version="2.0.0" /> -->
+  </ItemGroup>
+</Project>"#;
+        let props = parse_central_props(text);
+        assert!(!props.manage_centrally, "a commented switch is not live");
+        assert_eq!(props.versions.len(), 1);
+        assert_eq!(
+            props.version_of("Serilog").map(|row| row.version.as_str()),
+            Some("3.1.1"),
+            "the commented row never wins"
+        );
+        let span = props.versions.first().map(|row| row.version_span);
+        let start = span.and_then(|span| usize::try_from(span.start).ok());
+        let end = span.and_then(|span| usize::try_from(span.end).ok());
+        let sliced = start.zip(end).and_then(|(start, end)| text.get(start..end));
+        assert_eq!(sliced, Some("3.1.1"), "span still indexes the original");
+    }
+
+    #[test]
+    fn a_group_conditioned_row_is_unmodeled() {
+        let text = r#"<Project><ItemGroup>
+    <PackageVersion Include="Lib" Version="3.1.1" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(TargetFramework)' == 'net8.0'">
+    <PackageVersion Include="Lib" Version="2.0.0" />
+  </ItemGroup></Project>"#;
+        let props = parse_central_props(text);
+        assert_eq!(
+            props.version_of("Lib").map(|row| row.version.as_str()),
+            Some("3.1.1"),
+            "a row inside a conditioned ItemGroup never wins"
+        );
+        assert_eq!(props.conditioned_rows, vec!["Lib".to_owned()]);
+    }
+
+    #[test]
+    fn the_lookup_is_case_insensitive() {
+        let props = parse_central_props(PROPS);
+        assert_eq!(
+            props.version_of("serilog").map(|row| row.version.as_str()),
+            Some("3.1.1"),
+            "NuGet package identities are case-insensitive"
         );
     }
 }
