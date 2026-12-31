@@ -978,31 +978,34 @@ fn cascade_reason(
     if dep.kind == DepKind::Dev {
         return None;
     }
+    let policy = || {
+        (cfg.cascade == CascadeMode::Always && dep.kind == DepKind::Normal && dependent.publishable)
+            .then_some(CascadeWhy::PolicyAlways)
+    };
     match &dep.req {
         ReqSpec::VersionReq(req) => {
-            if !req.matches(u_new) {
-                Some(CascadeWhy::RequirementUnsatisfied)
-            } else if cfg.cascade == CascadeMode::Always
-                && dep.kind == DepKind::Normal
-                && dependent.publishable
-            {
-                Some(CascadeWhy::PolicyAlways)
+            if req.matches(u_new) {
+                policy()
             } else {
-                None
+                Some(CascadeWhy::RequirementUnsatisfied)
             }
+        }
+        // A `NuGet` dependency row's plain version pin
+        // (`PackageReference Version="1.2.3"` or a central
+        // `Directory.Packages.props` row) is exact: a member bump that
+        // moves the version past the pin leaves it unsatisfied, the
+        // same cascade as a crossed semver requirement. A range
+        // grammar stays unmodeled — only the policy arm applies.
+        ReqSpec::Other { .. } if dependent.ecosystem == Ecosystem::Nuget => {
+            let raw = String::from_utf8_lossy(&dep.raw);
+            if Version::parse(raw.trim()).is_ok_and(|pinned| pinned != *u_new) {
+                return Some(CascadeWhy::RequirementUnsatisfied);
+            }
+            policy()
         }
         // Protocols resolve at publish time; foreign grammars (ADR-0006)
         // and path-only deps never "mismatch" — only (b) applies.
-        _ => {
-            if cfg.cascade == CascadeMode::Always
-                && dep.kind == DepKind::Normal
-                && dependent.publishable
-            {
-                Some(CascadeWhy::PolicyAlways)
-            } else {
-                None
-            }
-        }
+        _ => policy(),
     }
 }
 

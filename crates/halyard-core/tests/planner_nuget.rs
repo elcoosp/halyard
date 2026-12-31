@@ -332,3 +332,95 @@ fn a_central_row_carrying_the_target_or_a_range_plans_no_patch()
     );
     Ok(())
 }
+
+/// Registers one manifest-versioned nuget package at `manifest` (distinct
+/// files for multi-package workspaces) with its own-version edit site.
+fn push_nuget_pkg_at(
+    ws: &mut Workspace,
+    name: &str,
+    version: &str,
+    manifest: &str,
+) -> Option<PkgId> {
+    let pkg = Package {
+        id: PkgId::FIRST,
+        name: ws.intern(name),
+        ecosystem: Ecosystem::Nuget,
+        root: RelPath::new(manifest.rsplit_once('/').map_or("", |(dir, _)| dir))?,
+        manifest: RelPath::new(manifest)?,
+        version: Some(Version::parse(version).ok()?),
+        version_source: VersionSource::Local,
+        publishable: false,
+        deps: Vec::new(),
+        tag_template: halyard_core::package::TagTemplate::independent_default(),
+        changelog: None,
+        version_site: Some(ManifestSite {
+            file: RelPath::new(manifest)?,
+            spans: vec![Span { start: 40, end: 45 }],
+        }),
+        include: PathFilter::new(Vec::new(), Vec::new()),
+        group: GroupId::new(0),
+        facets: halyard_core::Facets::default(),
+    };
+    Some(ws.push_package(pkg))
+}
+
+/// CPM slice 5: an exact nuget pin (here the central `Directory.Packages.props`
+/// row) is unsatisfied when the member bumps, so the dependent cascades a
+/// patch release, its central row is rewritten, and its own version site
+/// moves — the same shape as a crossed semver requirement.
+#[test]
+fn a_member_bump_cascades_a_dependent_pinning_it_by_exact_version()
+-> Result<(), Box<dyn std::error::Error>> {
+    let mut ws = Workspace::new();
+    let lib = push_nuget_pkg_at(&mut ws, "Contoso.Lib", "1.2.3", "src/lib/Lib.csproj")
+        .expect("fixture lib");
+    let app = push_nuget_pkg_at(&mut ws, "Contoso.App", "1.0.0", "src/app/App.csproj")
+        .expect("fixture app");
+    assert!(add_nuget_pin(
+        &mut ws,
+        app,
+        lib,
+        "1.2.3",
+        "Directory.Packages.props",
+        (100, 106)
+    ));
+    let commits = vec![commit(1, "feat").expect("fixture commit")];
+    let snapshot = snapshot(&ws, commits, vec![vec![0], Vec::new()], vec![None, None])?;
+    let plan = plan(&snapshot, &cfg()).expect("the nuget workspace plans");
+    let app_row = plan
+        .releases
+        .iter()
+        .find(|row| row.package == "Contoso.App")
+        .expect("the pinned dependent cascades a release");
+    assert_eq!(app_row.from, "1.0.0");
+    assert_eq!(app_row.to, "1.0.1", "the cascade is a patch bump");
+    assert!(
+        app_row
+            .reasons
+            .iter()
+            .any(|reason| matches!(reason, halyard_core::PlanReason::Cascade { .. })),
+        "reasons = {:?}",
+        app_row.reasons
+    );
+    let central = plan
+        .edits
+        .iter()
+        .find(|edit| edit.file.as_str() == "Directory.Packages.props")
+        .expect("the central row rewrite is planned");
+    let patch = central.patches.first().expect("one central patch");
+    assert_eq!((patch.start, patch.end), (100, 106));
+    assert_eq!(
+        patch.text, "1.3.0",
+        "the pin moves to the member's new version"
+    );
+    let own = plan
+        .edits
+        .iter()
+        .find(|edit| edit.file.as_str() == "src/app/App.csproj")
+        .expect("the dependent's own version edit is planned");
+    assert_eq!(
+        own.patches.first().map(|patch| patch.text.as_str()),
+        Some("1.0.1")
+    );
+    Ok(())
+}
