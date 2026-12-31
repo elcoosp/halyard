@@ -283,3 +283,49 @@ fn publish_dry_records_disabled_for_a_gradle_repository() -> Result<(), BoxError
     );
     Ok(())
 }
+
+/// A build file with no `version = …` assignment takes its version
+/// from `gradle.properties`; plan and apply move the props value and
+/// the build file keeps every byte.
+#[test]
+fn a_gradle_properties_version_plans_and_applies() -> Result<(), BoxError> {
+    let dir = fixture_dir("gradle-props")?;
+    let mut fx = GitFixture::init_in(&dir)?;
+    fx.commit_with(&CommitSpec::files(
+        vec![
+            (
+                "gradle.properties".to_owned(),
+                "# the project\nversion=2.0.0\norg.gradle.jvmargs=-Xmx1g\n".to_owned(),
+            ),
+            (
+                "build.gradle".to_owned(),
+                "plugins {\n    id 'java'\n}\n\nrepositories {\n    mavenCentral()\n}\n".to_owned(),
+            ),
+        ],
+        "chore: scaffold the gradle properties repository",
+    ))?;
+    fx.commit_with(&CommitSpec::files(
+        vec![(
+            "src/main/java/App.java".to_owned(),
+            "// the app changes\n".to_owned(),
+        )],
+        "feat: the app changes",
+    ))?;
+    let (out, text) = halyard(fx.root(), &["apply"])?;
+    assert!(out.status.success(), "apply failed: {text}");
+    let props = std::fs::read_to_string(fx.root().join("gradle.properties"))?;
+    assert!(
+        props.contains("version=2.1.0"),
+        "the inherited version moved in place: {props}"
+    );
+    assert!(
+        props.contains("# the project\nversion=2.1.0\norg.gradle.jvmargs=-Xmx1g\n"),
+        "the props markup never moves: {props}"
+    );
+    let build = std::fs::read_to_string(fx.root().join("build.gradle"))?;
+    assert!(
+        !build.contains("version"),
+        "the build file keeps its bytes: {build}"
+    );
+    Ok(())
+}

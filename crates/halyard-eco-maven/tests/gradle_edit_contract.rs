@@ -216,3 +216,26 @@ fn empty_passes_return_the_verbatim_bytes() {
     assert_eq!(out.content, GROOVY_BUILD.as_bytes());
     assert_eq!((out.applied, out.skipped), (0, 0));
 }
+
+/// The `gradle.properties` `version` value is an editable slot: the
+/// patch swaps in place and the second apply is the idempotent no-op.
+#[test]
+fn a_gradle_properties_version_swaps_in_place() {
+    let props = "# the project\nversion=3.2.1\norg.gradle.jvmargs=-Xmx1g\n";
+    let file = RelPath::new("gradle.properties").expect("fixture path");
+    let patches = [patch(props, "3.2.1", "3.3.0")];
+    let out = MavenAdapter::new()
+        .edit_versions(&file, props.as_bytes(), &patches)
+        .expect("applies");
+    assert_eq!((out.applied, out.skipped), (1, 0));
+    assert_eq!(
+        String::from_utf8(out.content).expect("utf-8"),
+        props.replace("version=3.2.1", "version=3.3.0")
+    );
+    let again = props.replace("version=3.2.1", "version=3.3.0");
+    let out = MavenAdapter::new()
+        .edit_versions(&file, again.as_bytes(), &patches)
+        .expect("second apply");
+    assert_eq!((out.applied, out.skipped), (0, 1));
+    assert_eq!(String::from_utf8(out.content).expect("utf-8"), again);
+}

@@ -19,7 +19,8 @@ use std::time::Duration;
 
 use halyard_forge::transport::{HttpRequest, HttpResponse, MemoryTransport};
 use halyard_registry::{
-    CratesIo, Npm, Nuget, PyPi, Registry, RegistrySleeper, VisibilityPolicy, wait_until_visible,
+    CratesIo, Npm, Nuget, PyPi, Registry, RegistrySleeper, RubyGems, VisibilityPolicy,
+    wait_until_visible,
 };
 
 type BoxError = Box<dyn std::error::Error>;
@@ -378,4 +379,38 @@ fn nuget_probe_invalid_names_never_reach_the_wire() {
     let registry = Nuget::new(Arc::new(transport));
     assert!(registry.published("", "1.0.0").is_err());
     assert!(registry.published("has space", "1.0.0").is_err());
+}
+
+#[test]
+fn rubygems_probe_hits_the_documented_v2_version_endpoint() -> Result<(), BoxError> {
+    let transport = MemoryTransport::new();
+    transport.enqueue(response(200, r#"{"name":"rack","version":"3.0.0"}"#));
+    let registry = RubyGems::new(Arc::new(transport.clone()));
+    assert!(registry.published("rack", "3.0.0")?);
+    let sent: &[HttpRequest] = &transport.sent();
+    let sent = sent.first().ok_or("the probe sent one request")?;
+    assert_eq!(sent.method, "GET");
+    assert_eq!(
+        sent.url,
+        "https://rubygems.org/api/v2/rubygems/rack/versions/3.0.0.json"
+    );
+    Ok(())
+}
+
+#[test]
+fn rubygems_probe_404_means_not_published() -> Result<(), BoxError> {
+    let transport = MemoryTransport::new();
+    transport.enqueue(response(404, ""));
+    let registry = RubyGems::new(Arc::new(transport));
+    assert!(!registry.published("rack", "99.99.99")?);
+    Ok(())
+}
+
+#[test]
+fn rubygems_probe_invalid_names_never_reach_the_wire() {
+    let transport = MemoryTransport::new();
+    let registry = RubyGems::new(Arc::new(transport));
+    assert!(registry.published("", "1.0.0").is_err());
+    assert!(registry.published("has space", "1.0.0").is_err());
+    assert!(registry.published("rack/bad", "1.0.0").is_err());
 }

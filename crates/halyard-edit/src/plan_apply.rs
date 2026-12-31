@@ -346,6 +346,21 @@ fn map_lockfile_failure(failure: LockfileFailure) -> EditError {
     }
 }
 
+/// The docker adapter's manifest-name grammar (the default
+/// `Dockerfile` plus the `-f`-named variants).
+fn is_docker_manifest(path: &str) -> bool {
+    let name = path.rsplit('/').next().unwrap_or(path);
+    if name == "Dockerfile" {
+        return true;
+    }
+    if let Some(suffix) = name.strip_prefix("Dockerfile.") {
+        return !suffix.is_empty();
+    }
+    name.rsplit_once('.').is_some_and(|(stem, extension)| {
+        !stem.is_empty() && extension.eq_ignore_ascii_case("dockerfile")
+    })
+}
+
 /// Resolves the adapter owning `file`: the manifest's owning package
 /// decides the ecosystem; unclaimed manifests (workspace roots) fall back
 /// to the file-name convention (`Cargo.toml` → `cargo`, `package.json` →
@@ -377,7 +392,9 @@ fn adapter_for<'a>(
                 // literal-assignment grammar (the Maven/Gradle cell's
                 // two grammars, one ecosystem — the apply shell routes
                 // through the owning package's adapter).
-                "pom.xml" | "build.gradle" | "build.gradle.kts" => Some("maven"),
+                "pom.xml" | "build.gradle" | "build.gradle.kts" | "gradle.properties" => {
+                    Some("maven")
+                }
                 // M8 (ADR-0060): the dart adapter's semantic patch owns
                 // the pubspec version row.
                 "pubspec.yaml" => Some("dart"),
@@ -388,8 +405,10 @@ fn adapter_for<'a>(
                 // the package.blood / workspace.blood grammar.
                 "package.blood" | "workspace.blood" => Some("blood"),
                 // CPM slice 3: the nuget adapter's semantic patch owns
-                // the central `PackageVersion` row versions.
-                "Directory.Packages.props" => Some("nuget"),
+                // the central `PackageVersion` row versions; the shared
+                // `Directory.Build.props` version is the nuget adapter's
+                // inherited pack-version site.
+                "Directory.Packages.props" | "Directory.Build.props" => Some("nuget"),
                 _ => None,
             };
             by_name
@@ -416,6 +435,12 @@ fn adapter_for<'a>(
                     // M8 (ADR-0061): every gemspec file routes to the
                     // rubygems adapter's semantic patch.
                     file.as_str().ends_with(".gemspec").then_some("rubygems")
+                })
+                .or_else(|| {
+                    // M8 (ADR-0063): the docker adapter's suffixed
+                    // manifest variants (`Dockerfile.<suffix>`,
+                    // `<stem>.Dockerfile`) route to the same patch.
+                    is_docker_manifest(file.as_str()).then_some("docker")
                 })
                 .map(str::to_owned)
         })?;
@@ -505,15 +530,44 @@ mod tests {
     /// routes to the nuget adapter's semantic patch.
     #[test]
     fn the_central_props_file_routes_to_the_nuget_adapter() {
-        let adapters: [&dyn EcosystemAdapter; 1] = [&StubAdapter];
+        struct DockerStub;
+        impl EcosystemAdapter for DockerStub {
+            fn id(&self) -> &'static str {
+                "docker"
+            }
+            fn discover(&self, _ctx: &DiscoverCtx) -> Result<Vec<RawPackage>, DiscoverError> {
+                Ok(Vec::new())
+            }
+            fn edit_versions(
+                &self,
+                _file: &RelPath,
+                _content: &[u8],
+                _patches: &[halyard_core::plan::PlanPatch],
+            ) -> Result<halyard_core::edit::EditOutcome, halyard_core::edit::EditFailure>
+            {
+                unreachable!("edit_versions is not exercised by the routing test")
+            }
+        }
+        let adapters: [&dyn EcosystemAdapter; 2] = [&StubAdapter, &DockerStub];
         let workspace = Workspace::new();
         for path in [
             "Directory.Packages.props",
             "src/app/Directory.Packages.props",
+            "Directory.Build.props",
+            "src/app/Directory.Build.props",
         ] {
             let file = RelPath::new(path).expect("a valid rel path");
             let routed = adapter_for(&workspace, &file, &adapters);
             assert_eq!(routed.map(EcosystemAdapter::id), Some("nuget"), "{path}");
+        }
+        for path in [
+            "Dockerfile.dev",
+            "src/api/Dockerfile",
+            "src/api/worker.Dockerfile",
+        ] {
+            let file = RelPath::new(path).expect("a valid rel path");
+            let routed = adapter_for(&workspace, &file, &adapters);
+            assert_eq!(routed.map(EcosystemAdapter::id), Some("docker"), "{path}");
         }
         for path in [
             "src/app/App.csproj",

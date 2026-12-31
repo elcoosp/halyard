@@ -44,7 +44,10 @@ use semver::Version;
 
 pub mod edit;
 pub mod gradle;
+pub mod gradle_properties;
 pub mod grammar;
+pub mod publish;
+pub use publish::{gradle_publish_args, mvn_deploy_args};
 pub mod settings;
 
 /// The maven-family adapter (§7.3 discovery + manifest-edit subset).
@@ -194,7 +197,11 @@ impl EcosystemAdapter for MavenAdapter {
         // ADR-0058 continued: a Gradle build file routes to the Gradle
         // literal-assignment patch; a pom.xml keeps the pom patch (the
         // Maven/Gradle cell's two grammars, one ecosystem).
-        if file.as_str().ends_with("build.gradle") || file.as_str().ends_with("build.gradle.kts") {
+        if file.as_str().ends_with("gradle.properties") {
+            edit::edit_gradle_properties_versions(file, content, patches)
+        } else if file.as_str().ends_with("build.gradle")
+            || file.as_str().ends_with("build.gradle.kts")
+        {
             edit::edit_gradle_versions(file, content, patches)
         } else {
             edit::edit_versions(file, content, patches)
@@ -238,10 +245,30 @@ fn gradle_rows(ctx: &DiscoverCtx) -> Result<Vec<RawPackage>, DiscoverError> {
         .map(std::borrow::ToOwned::to_owned)
         .collect();
     let governance = settings_governance(ctx)?;
+    // Every `gradle.properties` in the tree, parsed once: the nearest
+    // ancestor file is the inherited `version` source for a build file
+    // with no `version = …` assignment of its own.
+    let mut properties: std::collections::BTreeMap<String, gradle_properties::GradleProperties> =
+        std::collections::BTreeMap::new();
+    for path in ctx
+        .tree()
+        .filter(|path| *path == "gradle.properties" || path.ends_with("/gradle.properties"))
+    {
+        let Some(bytes) = ctx.file(path) else {
+            continue;
+        };
+        let Ok(text) = std::str::from_utf8(bytes) else {
+            continue;
+        };
+        properties.insert(
+            path.to_owned(),
+            gradle_properties::parse_gradle_properties(text),
+        );
+    }
     let mut packages = Vec::new();
     let mut parsed = Vec::new();
     for path in &manifests {
-        let Some((row, file)) = gradle_manifest_row(ctx, path, &governance)? else {
+        let Some((row, file)) = gradle_manifest_row(ctx, path, &governance, &properties)? else {
             continue;
         };
         parsed.push(file);
@@ -260,6 +287,7 @@ fn gradle_manifest_row(
     ctx: &DiscoverCtx,
     path: &str,
     governance: &[GradleSettings],
+    properties: &std::collections::BTreeMap<String, gradle_properties::GradleProperties>,
 ) -> Result<Option<(RawPackage, gradle::GradleBuild)>, DiscoverError> {
     let Some(bytes) = ctx.file(path) else {
         return Ok(None);
@@ -313,7 +341,45 @@ fn gradle_manifest_row(
         }
         None => dir_chain_name(&owner_dir, path),
     };
-    Ok(Some((gradle_row(path, &file, name, warnings)?, file)))
+    let inherited = if file.version_assignments.is_empty() {
+        nearest_gradle_properties(&owner_dir, properties)
+    } else {
+        None
+    };
+    Ok(Some((
+        gradle_row(path, &file, name, inherited, warnings)?,
+        file,
+    )))
+}
+
+/// The nearest ancestor `gradle.properties` (the directory itself
+/// first, then each ancestor up to the repository root) — the Gradle
+/// project-property file that feeds a build file with no explicit
+/// `version = …` assignment.
+fn nearest_gradle_properties<'a>(
+    dir: &str,
+    properties: &'a std::collections::BTreeMap<String, gradle_properties::GradleProperties>,
+) -> Option<(&'a str, &'a gradle_properties::GradleProperties)> {
+    let mut scope = dir;
+    loop {
+        let candidate = if scope.is_empty() {
+            "gradle.properties".to_owned()
+        } else {
+            format!("{scope}/gradle.properties")
+        };
+        // A props file that declares no `version` row does not shadow
+        // an ancestor's row (property lookups consult the nearest file
+        // that defines the property).
+        if let Some((path, props)) = properties.get_key_value(&candidate)
+            && props.version.is_some()
+        {
+            return Some((path.as_str(), props));
+        }
+        if scope.is_empty() {
+            return None;
+        }
+        scope = scope.rsplit_once('/').map_or("", |(parent, _)| parent);
+    }
 }
 
 /// The nearest settings entry governing `dir` (its directory is an
@@ -577,6 +643,7 @@ fn gradle_row(
     manifest_path: &str,
     file: &gradle::GradleBuild,
     name: String,
+    inherited: Option<(&str, &gradle_properties::GradleProperties)>,
     mut warnings: Vec<DiscoveryWarning>,
 ) -> Result<RawPackage, DiscoverError> {
     let manifest = RelPath::new(manifest_path).ok_or_else(|| DiscoverError::Manifest {
@@ -589,56 +656,15 @@ fn gradle_row(
     // The last `version = …` assignment in document order wins (Gradle's
     // Project-setter overwrite — the documented `toString()` value is the
     // last assignment's; no override *rule*, no superseded warning).
-    let last = file.version_assignments.last();
-    let (version, site) = if let Some(gradle::VersionAssignment {
-        rhs: gradle::VersionRhs::Literal { value, span },
-    }) = last
-        && let Ok(parsed) = Version::parse(value)
-    {
-        (
-            Some(parsed),
-            Some(ManifestSite {
-                file: manifest.clone(),
-                spans: vec![*span],
-            }),
-        )
-    } else if let Some(gradle::VersionAssignment {
-        rhs: gradle::VersionRhs::Literal { value, .. },
-    }) = last
-    {
-        warnings.push(DiscoveryWarning {
-            code: "non-canonical-version",
-            subject: name.clone(),
-            message: format!(
-                "the version literal {value:?} is a spelling the plan contract cannot render \
-                     (semver is the plan contract's type); package treated as unpublishable and \
-                     never rewritten"
-            ),
-        });
-        (None, None)
-    } else if let Some(gradle::VersionAssignment {
-        rhs: gradle::VersionRhs::NonLiteral,
-    }) = last
-    {
-        warnings.push(DiscoveryWarning {
-            code: "non-canonical-version",
-            subject: name.clone(),
-            message: "the `version = …` row carries a non-literal right-hand side (a \
-                          computed value, property reference, or string template) the plan \
-                          contract cannot render; package treated as unpublishable and never \
-                          rewritten"
-                .to_owned(),
-        });
-        (None, None)
+    let (version, site) = if file.version_assignments.is_empty() {
+        gradle_properties_version(inherited, &name, &mut warnings)?
     } else {
-        warnings.push(DiscoveryWarning {
-            code: "no-version",
-            subject: name.clone(),
-            message: "no `version = …` assignment in the build file; Gradle's documented \
-                          default is `unspecified` — the package is treated as unpublished"
-                .to_owned(),
-        });
-        (None, None)
+        gradle_own_version(
+            file.version_assignments.last(),
+            &manifest,
+            &name,
+            &mut warnings,
+        )
     };
     Ok(RawPackage {
         name,
@@ -647,11 +673,10 @@ fn gradle_row(
         manifest: manifest_path.to_owned(),
         version,
         version_source: RawVersionSource::Local,
-        // ADR-0058 D5 (continued): no Gradle publish argv arm exists
-        // (the credential surface is `~/.gradle/gradle.properties` + the
-        // `publishing` block, no documented env-var grammar) — the row
-        // versions and tags, and the publish engine records the Maven
-        // cell's disabled shape.
+        // The `gradle publish` argv grammar ships, but the Maven/
+        // Gradle cell keeps the engine's disabled publish shape until
+        // an exact Maven Central probe exists (Central's path needs the
+        // groupId the package model does not carry).
         publishable: false,
         deps: Vec::new(),
         tag_template: None,
@@ -661,6 +686,108 @@ fn gradle_row(
         facets: Facets::default(),
         warnings,
     })
+}
+
+/// The build file's own last `version = …` assignment (the documented
+/// literal-assignment grammar).
+fn gradle_own_version(
+    last: Option<&gradle::VersionAssignment>,
+    manifest: &RelPath,
+    name: &str,
+    warnings: &mut Vec<DiscoveryWarning>,
+) -> (Option<Version>, Option<ManifestSite>) {
+    if let Some(gradle::VersionAssignment {
+        rhs: gradle::VersionRhs::Literal { value, span },
+    }) = last
+    {
+        if let Ok(parsed) = Version::parse(value) {
+            return (
+                Some(parsed),
+                Some(ManifestSite {
+                    file: manifest.clone(),
+                    spans: vec![*span],
+                }),
+            );
+        }
+        warnings.push(DiscoveryWarning {
+            code: "non-canonical-version",
+            subject: name.to_owned(),
+            message: format!(
+                "the version literal {value:?} is a spelling the plan contract cannot render \
+                 (semver is the plan contract's type); package treated as unpublishable and \
+                 never rewritten"
+            ),
+        });
+        return (None, None);
+    }
+    if let Some(gradle::VersionAssignment {
+        rhs: gradle::VersionRhs::NonLiteral,
+    }) = last
+    {
+        warnings.push(DiscoveryWarning {
+            code: "non-canonical-version",
+            subject: name.to_owned(),
+            message: "the `version = …` row carries a non-literal right-hand side (a \
+                      computed value, property reference, or string template) the plan \
+                      contract cannot render; package treated as unpublishable and never \
+                      rewritten"
+                .to_owned(),
+        });
+        return (None, None);
+    }
+    (None, None)
+}
+
+/// The inherited `gradle.properties` `version` project property for a
+/// build file with no `version = …` assignment of its own (the props
+/// file carries the edit site).
+fn gradle_properties_version(
+    inherited: Option<(&str, &gradle_properties::GradleProperties)>,
+    name: &str,
+    warnings: &mut Vec<DiscoveryWarning>,
+) -> Result<(Option<Version>, Option<ManifestSite>), DiscoverError> {
+    let Some((props_path, props)) = inherited else {
+        warnings.push(DiscoveryWarning {
+            code: "no-version",
+            subject: name.to_owned(),
+            message: "no `version = …` assignment in the build file; Gradle's documented \
+                      default is `unspecified` — the package is treated as unpublished"
+                .to_owned(),
+        });
+        return Ok((None, None));
+    };
+    let Some(value) = props.version.as_ref() else {
+        warnings.push(DiscoveryWarning {
+            code: "no-version",
+            subject: name.to_owned(),
+            message: format!(
+                "no `version = …` assignment in the build file and no `version` property \
+                 in {props_path}; Gradle's documented default is `unspecified` — the \
+                 package is treated as unpublished"
+            ),
+        });
+        return Ok((None, None));
+    };
+    if let Ok(parsed) = Version::parse(&value.value) {
+        return Ok((
+            Some(parsed),
+            Some(ManifestSite {
+                file: rel_path(props_path)?,
+                spans: vec![value.span],
+            }),
+        ));
+    }
+    warnings.push(DiscoveryWarning {
+        code: "non-canonical-version",
+        subject: name.to_owned(),
+        message: format!(
+            "the gradle.properties `version` value {:?} in {props_path} is a \
+             spelling the plan contract cannot render; package treated as \
+             unpublishable and never rewritten",
+            value.value
+        ),
+    });
+    Ok((None, None))
 }
 
 /// The repo-relative directory of a Gradle build file

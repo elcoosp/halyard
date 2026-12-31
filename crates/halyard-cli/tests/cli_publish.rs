@@ -1750,19 +1750,24 @@ fn build_rubygems_workspace(label: &str) -> Result<GitFixture, BoxError> {
     Ok(fx)
 }
 
-/// The dry forecast for a rubygems repository: zero publish targets, the
-/// release recorded as a `publish_disabled` skip (the row's publish
-/// decision carries the engine's disabled shape — `registry` names the
-/// canonical rubygems.org, `enabled` is false until the argv arm lands),
-/// and a successful offline run.
+/// The dry forecast for a rubygems workspace (the `RubyGems` cell's argv
+/// arm, ADR-0061 continued): the release forecasts as a rubygems
+/// target, the spawn runs the documented build half through the PATH
+/// shim, and no `publish_disabled` skip remains.
 #[test]
-fn publish_dry_records_disabled_for_a_rubygems_repository() -> Result<(), BoxError> {
+fn publish_dry_forecasts_for_a_rubygems_workspace() -> Result<(), BoxError> {
     let fx = build_rubygems_workspace("rubygems-dry")?;
+    let shim = {
+        let dir = fixture_dir("rubygems-dry-shim")?;
+        write_shim(&dir, "gem")?;
+        dir
+    };
+    let log = fixture_dir("rubygems-dry-log")?.join("argv.log");
     let (out, text) = halyard_env(
         fx.root(),
         &["publish", "--dry", "--format", "json"],
-        None,
-        None,
+        Some(&shim),
+        Some(&log),
     )?;
     assert!(
         out.status.success(),
@@ -1775,21 +1780,79 @@ fn publish_dry_records_disabled_for_a_rubygems_repository() -> Result<(), BoxErr
     .map_err(|e| format!("the report is JSON: {e}\n{text}"))?;
     assert_eq!(
         value.get("targets").and_then(serde_json::Value::as_u64),
-        Some(0),
-        "zero publish targets: {text}"
+        Some(1),
+        "the rubygems target forecasts: {text}"
     );
-    let skips = value
-        .get("not_targets")
+    let rows = value
+        .get("rows")
         .and_then(serde_json::Value::as_array)
-        .ok_or("not_targets is an array")?;
-    let member = skips
+        .ok_or("rows is an array")?;
+    let row = rows
         .iter()
         .find(|row| row.get("package").and_then(serde_json::Value::as_str) == Some("app"))
-        .ok_or("the rubygems release is recorded as a skip")?;
+        .ok_or("the rubygems release forecasts")?;
     assert_eq!(
-        member.get("reason").and_then(serde_json::Value::as_str),
-        Some("publish_disabled"),
-        "the disabled-shape skip reason: {text}"
+        row.pointer("/outcome/kind")
+            .and_then(serde_json::Value::as_str),
+        Some("forecast"),
+        "the forecast outcome: {row}"
     );
+    let recorded = std::fs::read_to_string(&log).unwrap_or_default();
+    assert!(recorded.contains("build"), "the build argv ran: {recorded}");
+    assert!(
+        recorded.contains("app.gemspec"),
+        "the build names the gemspec: {recorded}"
+    );
+    assert!(
+        !recorded.contains("push"),
+        "the push never runs in a forecast: {recorded}"
+    );
+    Ok(())
+}
+
+/// The auth seam captures `GEM_HOST_API_KEY` (the documented `RubyGems`
+/// variable): a present token resolves to the environment pair and the
+/// dry report names it; a present-but-empty value refuses E-PUB-AUTH.
+#[test]
+fn publish_dry_registers_the_rubygems_auth_variable() -> Result<(), BoxError> {
+    let fx = build_rubygems_workspace("rubygems-auth")?;
+    let shim = {
+        let dir = fixture_dir("rubygems-auth-shim")?;
+        write_shim(&dir, "gem")?;
+        dir
+    };
+    let log = fixture_dir("rubygems-auth-log")?.join("argv.log");
+    let (out, text) = halyard_env_with(
+        fx.root(),
+        &["publish", "--dry", "--format", "json"],
+        Some(&shim),
+        Some(&log),
+        &[("GEM_HOST_API_KEY", "secret-token")],
+    )?;
+    assert!(
+        out.status.success(),
+        "the rubygems forecast succeeded: {text}"
+    );
+    let value: serde_json::Value = serde_json::from_str(
+        text.trim_start_matches(char::is_whitespace)
+            .trim_start_matches(|c: char| c != '{'),
+    )
+    .map_err(|e| format!("the report is JSON: {e}\n{text}"))?;
+    assert_eq!(
+        value
+            .pointer("/auth/rubygems.org")
+            .and_then(serde_json::Value::as_str),
+        Some("env:GEM_HOST_API_KEY"),
+        "the auth variable is captured: {text}"
+    );
+    let (out, text) = halyard_env_with(
+        fx.root(),
+        &["publish", "--dry", "--format", "json"],
+        Some(&shim),
+        Some(&log),
+        &[("GEM_HOST_API_KEY", "")],
+    )?;
+    assert!(!out.status.success(), "an empty token refuses: {text}");
+    assert!(text.contains("E-PUB-AUTH"), "{text}");
     Ok(())
 }

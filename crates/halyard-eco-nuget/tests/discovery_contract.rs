@@ -1284,3 +1284,208 @@ fn an_uppercase_project_extension_is_a_manifest() {
         .expect("the reference resolves to the uppercase-extension member");
     assert_eq!(edge.name, "Upper");
 }
+
+/// Real-world replay finding (TwilightBoxart-shaped): a project with no
+/// `<Version>` of its own inherits the nearest `Directory.Build.props`
+/// literal version, and the edit site is that props file's byte span —
+/// the project file keeps its bytes.
+#[test]
+fn a_project_inherits_the_nearest_directory_build_props_version() {
+    let props = "<Project>\n  <PropertyGroup>\n    <Version>2.4.0</Version>\n  </PropertyGroup>\n</Project>\n";
+    let project = r#"<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+  </PropertyGroup>
+</Project>
+"#;
+    let ctx = ctx_with(&[
+        ("Directory.Build.props", props),
+        ("src/core/Core.csproj", project),
+    ]);
+    let rows = NuGetAdapter::new().discover(&ctx).expect("discovery");
+    assert_eq!(rows.len(), 1);
+    let row = rows.first().expect("the row");
+    assert_eq!(
+        row.version
+            .as_ref()
+            .map(std::string::ToString::to_string)
+            .as_deref(),
+        Some("2.4.0"),
+        "the inherited Directory.Build.props version plans"
+    );
+    let site = row
+        .version_site
+        .as_ref()
+        .expect("the props file is the site");
+    assert_eq!(site.file.as_str(), "Directory.Build.props");
+    let span = site.spans.first().copied().expect("one span");
+    let value = &ctx
+        .file("Directory.Build.props")
+        .expect("bytes")
+        .get(span.start as usize..span.end as usize)
+        .expect("the span is in bounds");
+    assert_eq!(value, b"2.4.0");
+}
+
+/// The nearest `Directory.Build.props` wins (the `MSBuild` directory
+/// scope rule): a nested props file shadows the root one.
+#[test]
+fn the_nearest_directory_build_props_wins() {
+    let project = r#"<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+  </PropertyGroup>
+</Project>
+"#;
+    let ctx = ctx_with(&[
+        (
+            "Directory.Build.props",
+            "<Project><PropertyGroup><Version>1.0.0</Version></PropertyGroup></Project>\n",
+        ),
+        (
+            "src/Directory.Build.props",
+            "<Project><PropertyGroup><Version>3.1.4</Version></PropertyGroup></Project>\n",
+        ),
+        ("src/app/App.csproj", project),
+        ("other/Other.csproj", project),
+    ]);
+    let rows = NuGetAdapter::new().discover(&ctx).expect("discovery");
+    let app = rows.iter().find(|row| row.name == "App").expect("App row");
+    let other = rows
+        .iter()
+        .find(|row| row.name == "Other")
+        .expect("Other row");
+    assert_eq!(
+        app.version.as_ref().map(std::string::ToString::to_string),
+        Some("3.1.4".to_owned()),
+        "the nested props shadows the root one"
+    );
+    assert_eq!(
+        app.version_site
+            .as_ref()
+            .map(|site| site.file.as_str().to_owned()),
+        Some("src/Directory.Build.props".to_owned())
+    );
+    assert_eq!(
+        other.version.as_ref().map(std::string::ToString::to_string),
+        Some("1.0.0".to_owned())
+    );
+}
+
+/// A non-canonical inherited version (a NuGet-only spelling) is warned
+/// and never planned — the recipe's non-canonical posture propagates to
+/// the imported value.
+#[test]
+fn a_non_canonical_inherited_version_is_warned() {
+    let project = r#"<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+  </PropertyGroup>
+</Project>
+"#;
+    let ctx = ctx_with(&[
+        (
+            "Directory.Build.props",
+            "<Project><PropertyGroup><Version>1.2.3.4</Version></PropertyGroup></Project>\n",
+        ),
+        ("src/app/App.csproj", project),
+    ]);
+    let rows = NuGetAdapter::new().discover(&ctx).expect("discovery");
+    let row = rows.first().expect("the row");
+    assert!(row.version.is_none(), "a four-part version never plans");
+    assert!(
+        row.warnings
+            .iter()
+            .any(|w| w.code == "non-canonical-version"
+                && w.message.contains("Directory.Build.props")),
+        "the inherited spelling is warned: {:?}",
+        row.warnings
+    );
+}
+
+/// Real-world replay finding (slngen-shaped): a central package row
+/// whose version is an `MSBuild` property expression is kept as raw text
+/// (never rewritten, never cascaded) and flagged.
+#[test]
+fn a_central_row_property_expression_is_warned() {
+    let props = r#"<Project>
+  <PropertyGroup>
+    <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
+    <MicrosoftBuildPackageVersion>17.14.28</MicrosoftBuildPackageVersion>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageVersion Include="Microsoft.Build" Version="$(MicrosoftBuildPackageVersion)" />
+  </ItemGroup>
+</Project>
+"#;
+    let project = r#"<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <Version>1.0.0</Version>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Build" />
+  </ItemGroup>
+</Project>
+"#;
+    let ctx = ctx_with(&[
+        ("Directory.Packages.props", props),
+        ("src/app/App.csproj", project),
+    ]);
+    let rows = NuGetAdapter::new().discover(&ctx).expect("discovery");
+    let row = rows.first().expect("the row");
+    let dep = row
+        .deps
+        .iter()
+        .find(|dep| dep.name == "Microsoft.Build")
+        .expect("the dep");
+    assert_eq!(
+        dep.req,
+        ReqSpec::Other {
+            raw: "$(MicrosoftBuildPackageVersion)".to_owned().into()
+        }
+    );
+    assert!(
+        row.warnings
+            .iter()
+            .any(|w| w.code == "unevaluated-property" && w.message.contains("Microsoft.Build")),
+        "the property expression is warned: {:?}",
+        row.warnings
+    );
+}
+
+/// A conditioned project `<Version>` leaves the pack-time version
+/// indeterminate — it must never fall through to the inherited
+/// `Directory.Build.props` value (review catch).
+#[test]
+fn a_conditioned_project_version_does_not_inherit_directory_build_props() {
+    let props = "<Project><PropertyGroup><Version>1.0.0</Version></PropertyGroup></Project>\n";
+    let project = r#"<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup Condition="'$(Configuration)' == 'Release'">
+    <Version>2.5.0</Version>
+  </PropertyGroup>
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+  </PropertyGroup>
+</Project>
+"#;
+    let ctx = ctx_with(&[
+        ("Directory.Build.props", props),
+        ("src/app/App.csproj", project),
+    ]);
+    let rows = NuGetAdapter::new().discover(&ctx).expect("discovery");
+    let row = rows.first().expect("the row");
+    assert!(
+        row.version.is_none(),
+        "a conditioned own version never falls through to the imported value: {:?}",
+        row.version
+    );
+    assert!(
+        row.version_site.is_none(),
+        "no edit site is planned for an indeterminate version"
+    );
+    assert!(
+        row.warnings.iter().any(|w| w.code == "ignored-section"),
+        "the conditioned block is still warned: {:?}",
+        row.warnings
+    );
+}

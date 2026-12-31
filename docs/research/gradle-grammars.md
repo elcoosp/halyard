@@ -291,3 +291,24 @@ way they govern `include`. The capture:
   `publishable = false`, and the `gradle.properties` version site, the
   `mvn deploy` argv arm and the corpus-lane replay stay the Maven/Gradle
   cell's recorded-open remainders.
+
+## Update 2026-12-31 — the `gradle.properties` version site and the argv arms
+
+The Build Environment guide documents that project properties set in
+`gradle.properties` (root directory / project directory) map onto the
+Project object — *"The current Project object's own properties. This
+includes the Gradle properties version, group, status, buildDir, and
+description, which Gradle applies directly to the Project object."* —
+and that `gradle.properties` is read from the project/build root. When
+a build file declares no `version = …` assignment, the nearest
+`gradle.properties`' last literal `version` row is the version site
+(edit site in the props file, `.properties` line grammar: `#`/`!`
+comments, `=`/`:`/whitespace separators, trimmed value; non-semver
+spellings warn). The publish argv grammar ships: `mvn deploy` (dry:
+the documented `package` lifecycle phase — deploy has no documented dry
+form) and `gradle publish` (dry: the documented `-m, --dry-run` —
+*"Run the builds with all task actions disabled"*). No env-var auth
+grammar is documented for either tool (credentials live in
+`~/.m2/settings.xml` / `~/.gradle/gradle.properties`), so the auth seam
+stays absent; the rows keep the engine's disabled publish shape until
+an exact Maven Central probe exists.

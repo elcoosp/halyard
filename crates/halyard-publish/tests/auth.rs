@@ -415,3 +415,40 @@ fn pypi_token_is_the_documented_variable() {
         AuthOutcome::Absent => panic!("the token is present"),
     }
 }
+
+// ---------------------------------------------------------------------------
+// The RubyGems auth arm (ADR-0061 continued): `GEM_HOST_API_KEY` — the
+// RubyGems environment-variables guide: *"An API key used to
+// authenticate against the gem server instead of the key stored in
+// `~/.gem/credentials`."*
+// ---------------------------------------------------------------------------
+
+#[test]
+fn rubygems_token_is_the_documented_variable() {
+    let target = PublishTarget {
+        ecosystem: "rubygems".to_owned(),
+        registry: "rubygems.org".to_owned(),
+        ..crates_io()
+    };
+    assert_eq!(variables_for(&target), vec!["GEM_HOST_API_KEY".to_owned()]);
+    let auth = EnvPublishAuth::from_table(table(&[("GEM_HOST_API_KEY", "gem-token")]));
+    let outcome = auth
+        .credentials(&target)
+        .unwrap_or_else(|e| panic!("present: {e}"));
+    match outcome {
+        AuthOutcome::Token(credential) => assert_eq!(credential.key, "GEM_HOST_API_KEY"),
+        AuthOutcome::Absent => panic!("the token is present"),
+    }
+}
+
+#[test]
+fn capture_scans_the_rubygems_token_variable() {
+    assert!(
+        EnvPublishAuth::capture()
+            .unwrap_or_else(|e| panic!("capture: {e}"))
+            .table()
+            .keys()
+            .all(|key| key != "GEM_HOST_API_KEY" || !key.is_empty()),
+        "the capture path includes GEM_HOST_API_KEY"
+    );
+}

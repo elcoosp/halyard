@@ -84,14 +84,14 @@ impl EcosystemAdapter for DockerAdapter {
     }
 
     fn discover(&self, ctx: &DiscoverCtx) -> Result<Vec<RawPackage>, DiscoverError> {
-        // Every `Dockerfile` in the committed tree (sorted walk order,
-        // I3) is a candidate manifest. The documented default build
-        // input is the literal `Dockerfile` name (`docker build PATH`
-        // reads `PATH/Dockerfile`); suffixed variants are the
-        // recorded-open superset (ADR-0063 D6).
+        // Every Docker manifest in the committed tree (sorted walk
+        // order, I3) is a candidate manifest: the documented default
+        // build input (`docker build PATH` reads `PATH/Dockerfile`) and
+        // its conventional suffixed variants (`Dockerfile.<suffix>`,
+        // `<stem>.Dockerfile`) — the `-f`-named inputs.
         let manifests: Vec<String> = ctx
             .tree()
-            .filter(|path| **path == *"Dockerfile" || path.ends_with("/Dockerfile"))
+            .filter(|path| is_manifest_path(path))
             .map(std::borrow::ToOwned::to_owned)
             .collect();
         let mut packages = Vec::new();
@@ -125,6 +125,45 @@ impl EcosystemAdapter for DockerAdapter {
     ) -> Result<halyard_core::edit::EditOutcome, halyard_core::edit::EditFailure> {
         edit::edit_versions(file, content, patches)
     }
+}
+
+/// True when the path's last segment names a Docker manifest: the
+/// literal `Dockerfile`, `Dockerfile.<suffix>` (a non-empty suffix),
+/// or `<stem>.dockerfile` (the extension compared ASCII-case-
+/// insensitively, a non-empty stem). A non-empty suffix after
+/// `Dockerfile.` is the variant's discriminator (the `-f` named input);
+/// a bare `.dockerfile` or a name with no dot boundary is not a
+/// manifest.
+#[must_use]
+pub fn is_manifest_path(path: &str) -> bool {
+    let name = path.rsplit('/').next().unwrap_or(path);
+    if name == "Dockerfile" {
+        return true;
+    }
+    if let Some(suffix) = name.strip_prefix("Dockerfile.") {
+        return !suffix.is_empty();
+    }
+    name.rsplit_once('.').is_some_and(|(stem, extension)| {
+        !stem.is_empty() && extension.eq_ignore_ascii_case("dockerfile")
+    })
+}
+
+/// The variant discriminator a manifest file name carries: the suffix
+/// for `Dockerfile.<suffix>`, the stem for `<stem>.Dockerfile`, and
+/// `None` for the literal `Dockerfile`.
+fn variant_discriminator(path: &str) -> Option<&str> {
+    let name = path.rsplit('/').next().unwrap_or(path);
+    if name == "Dockerfile" {
+        return None;
+    }
+    if let Some(suffix) = name.strip_prefix("Dockerfile.") {
+        return (!suffix.is_empty()).then_some(suffix);
+    }
+    name.rsplit_once('.')
+        .filter(|(stem, extension)| {
+            !stem.is_empty() && extension.eq_ignore_ascii_case("dockerfile")
+        })
+        .map(|(stem, _)| stem)
 }
 
 /// The repo-relative directory of a Dockerfile path
@@ -162,16 +201,25 @@ fn row(manifest_path: &str, file: &grammar::Dockerfile) -> Result<RawPackage, Di
     let mut warnings: Vec<DiscoveryWarning> = Vec::new();
     // The identity chain (ADR-0063 D2): the OCI title label → the
     // containing directory's name (the documented build context) → the
-    // manifest path. A collision is the orchestrator's per-ecosystem
-    // duplicate refusal (`E-DISC-DUPLICATE`).
+    // manifest path. A suffixed variant qualifies the directory name
+    // with its discriminator (`Dockerfile.dev` in `api/` → `api.dev`,
+    // `web.Dockerfile` in `api/` → `api.web`) so two manifests in one
+    // directory never collide; a root variant has no directory to
+    // qualify and keeps its manifest path. A collision is the
+    // orchestrator's per-ecosystem duplicate refusal
+    // (`E-DISC-DUPLICATE`).
     let title = file
         .labels
         .iter()
         .find(|pair| pair.key == TITLE_LABEL)
         .map(|pair| pair.value.clone());
-    let name =
-        title.or_else(|| context_name(&dir_of(manifest_path)).map(std::borrow::ToOwned::to_owned));
-    let name = name.unwrap_or_else(|| manifest_path.to_owned());
+    let dir = dir_of(manifest_path);
+    let derived = match (context_name(&dir), variant_discriminator(manifest_path)) {
+        (Some(context), Some(variant)) => format!("{context}.{variant}"),
+        (Some(context), None) => context.to_owned(),
+        (None, _) => manifest_path.to_owned(),
+    };
+    let name = title.unwrap_or(derived);
     // The version row: the LAST version label is the site; superseded
     // rows warn (the override rule is Docker's own semantics — modeled,
     // not guessed).

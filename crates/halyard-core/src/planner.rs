@@ -301,6 +301,18 @@ pub enum PlanError {
         /// The offending target.
         target: String,
     },
+    /// Two releases write different versions to the same edit site
+    /// (`E-PLAN-CONFLICT`) — a shared version site (e.g. a
+    /// `Directory.Build.props` `<Version>`) cannot carry both targets;
+    /// the plan refuses instead of letting the last write win.
+    EditConflict {
+        /// The manifest path carrying the shared site.
+        file: String,
+        /// The first target written at the site.
+        first: String,
+        /// The second, conflicting target.
+        second: String,
+    },
     /// A change file (§9.4, ADR-0028) names a package the workspace
     /// does not know (`E-PLAN-CHANGE-FILE`) — the strict input
     /// discipline of `E-CFG-UNKNOWN-KEY` applied to the change-file
@@ -322,6 +334,7 @@ impl PlanError {
             Self::ReleaseAsVersion { .. } => "E-PLAN-RELEASE-AS",
             Self::Unrewritable { .. } => "E-PLAN-UNREWRITABLE",
             Self::MaintenanceLine { .. } => "E-PLAN-MAINTENANCE",
+            Self::EditConflict { .. } => "E-PLAN-CONFLICT",
             Self::ChangeFilePackage { .. } => "E-PLAN-CHANGE-FILE",
         }
     }
@@ -359,6 +372,17 @@ impl std::fmt::Display for PlanError {
                  breaking work on the default branch or force it with `Release-As` (the \
                  explicit escape hatch)"
             ),
+            Self::EditConflict {
+                file,
+                first,
+                second,
+            } => write!(
+                f,
+                "[E-PLAN-CONFLICT] two releases write different versions ({first:?} and \
+                 {second:?}) to the same edit site in `{file}` — a shared version site \
+                 cannot carry both; give the packages their own version sites or release \
+                 them together at one version"
+            ),
             Self::ChangeFilePackage { file, package } => write!(
                 f,
                 "[E-PLAN-CHANGE-FILE] change file `{file}` names `{package}`, which this \
@@ -381,6 +405,7 @@ impl std::error::Error for PlanError {
             Self::Cycle { .. }
             | Self::ReleaseAsVersion { .. }
             | Self::MaintenanceLine { .. }
+            | Self::EditConflict { .. }
             | Self::ChangeFilePackage { .. } => None,
         }
     }
@@ -459,11 +484,11 @@ pub fn plan(snapshot: &Snapshot<'_>, cfg: &PlanConfig) -> Result<Plan, PlanError
         releases.push(row);
         // Own version site (inherited sites dedupe through the keyed map).
         if let Some((site, text)) = version_edit {
-            add_edit(&mut edits, &site, text);
+            add_edit(&mut edits, &site, text)?;
         }
     }
     for (site, text) in rewrites {
-        add_edit(&mut edits, &site, text);
+        add_edit(&mut edits, &site, text)?;
     }
 
     let plan_edits: Vec<PlanEdit> = group_edits(edits);
@@ -1341,12 +1366,31 @@ fn pkg_name<'a>(ws: &'a Workspace, pkg: &Package) -> &'a str {
     ws.interner().get(pkg.name).unwrap_or("?")
 }
 
-/// Adds one edit patch, deduplicating by (file, start, end).
-fn add_edit(edits: &mut BTreeMap<(String, u32, u32), String>, site: &ManifestSite, text: String) {
+/// Adds one edit patch, deduplicating identical patches by (file, start,
+/// end). Two different texts aimed at the same site is a conflict — the
+/// shared version site cannot carry both targets, so the plan refuses
+/// (never a silent last-write-wins).
+fn add_edit(
+    edits: &mut BTreeMap<(String, u32, u32), String>,
+    site: &ManifestSite,
+    text: String,
+) -> Result<(), PlanError> {
     let Some(span) = site.spans.first() else {
-        return;
+        return Ok(());
     };
-    edits.insert((site.file.to_string(), span.start, span.end), text);
+    let key = (site.file.to_string(), span.start, span.end);
+    if let Some(existing) = edits.get(&key) {
+        if existing != &text {
+            return Err(PlanError::EditConflict {
+                file: key.0,
+                first: existing.clone(),
+                second: text,
+            });
+        }
+        return Ok(());
+    }
+    edits.insert(key, text);
+    Ok(())
 }
 
 /// Skipped-list reason for a non-releasing package (§5.8).

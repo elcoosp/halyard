@@ -285,3 +285,83 @@ fn colliding_fallback_identities_emit_per_file() -> Result<(), DiscoverError> {
     );
     Ok(())
 }
+
+/// Suffixed manifest variants (`Dockerfile.<suffix>`, `<stem>.Dockerfile`)
+/// are candidates too, and the variant's discriminator qualifies the
+/// directory-derived identity so two manifests in one directory never
+/// collide.
+#[test]
+fn suffixed_variants_discover_with_disambiguated_names() -> Result<(), DiscoverError> {
+    let ctx = ctx_with(&[
+        (
+            "services/api/Dockerfile",
+            "FROM alpine\nLABEL org.opencontainers.image.version=\"1.0.0\"\n",
+        ),
+        (
+            "services/api/Dockerfile.dev",
+            "FROM alpine\nLABEL org.opencontainers.image.version=\"1.1.0\"\n",
+        ),
+        (
+            "services/api/worker.Dockerfile",
+            "FROM alpine\nLABEL org.opencontainers.image.version=\"1.2.0\"\n",
+        ),
+        ("services/api/README.md", "not a manifest\n"),
+        ("services/api/notes.txt", "not a manifest\n"),
+        ("services/api/Dockerfile.notes.bak", "FROM alpine\n"),
+    ]);
+    let mut rows = DockerAdapter::new().discover(&ctx)?;
+    rows.sort_by(|a, b| a.name.cmp(&b.name));
+    assert_eq!(rows.len(), 4, "three variants plus the literal Dockerfile");
+    assert_eq!(
+        rows.iter().map(|row| row.name.as_str()).collect::<Vec<_>>(),
+        vec!["api", "api.dev", "api.notes.bak", "api.worker"]
+    );
+    let dev = rows
+        .iter()
+        .find(|row| row.name == "api.dev")
+        .expect("the dev variant");
+    assert_eq!(
+        dev.version.as_ref().map(std::string::ToString::to_string),
+        Some("1.1.0".to_owned())
+    );
+    assert_eq!(dev.manifest, "services/api/Dockerfile.dev");
+    Ok(())
+}
+
+/// A root-level variant has no context directory to qualify: it keeps
+/// its manifest path as the identity. The literal `Dockerfile` keeps
+/// its existing identity chain.
+#[test]
+fn a_root_variant_rides_its_manifest_path() -> Result<(), DiscoverError> {
+    let ctx = ctx_with(&[
+        (
+            "Dockerfile.prod",
+            "FROM alpine\nLABEL org.opencontainers.image.version=\"2.0.0\"\n",
+        ),
+        (
+            "app.Dockerfile",
+            "FROM alpine\nLABEL org.opencontainers.image.version=\"2.1.0\"\n",
+        ),
+    ]);
+    let mut rows = DockerAdapter::new().discover(&ctx)?;
+    rows.sort_by(|a, b| a.name.cmp(&b.name));
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows.first().expect("a row").name, "Dockerfile.prod");
+    assert_eq!(rows.last().expect("a row").name, "app.Dockerfile");
+    Ok(())
+}
+
+/// The OCI title label still wins over the variant discriminator: a
+/// titled variant is named by its title.
+#[test]
+fn a_titled_variant_uses_the_title_label() -> Result<(), DiscoverError> {
+    let ctx = ctx_with(&[(
+        "services/api/Dockerfile.dev",
+        "FROM alpine\nLABEL org.opencontainers.image.title=\"api-dev\"\n\
+         LABEL org.opencontainers.image.version=\"1.1.0\"\n",
+    )]);
+    let rows = DockerAdapter::new().discover(&ctx)?;
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows.first().expect("a row").name, "api-dev");
+    Ok(())
+}

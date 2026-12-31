@@ -1573,6 +1573,30 @@ suffixed/`-f` manifest variants, stage-reachability modeling, the
 `docker build`/`docker push` argv arm, the docker.io probe, and the
 corpus-lane replay on 2 real repos.)*
 
+*(As-built note, 2026-12-31 (ADR-0058/0059/0061/0063 continued): the
+real-manifest replay and the recorded-open remainders close. The NuGet
+cell inherits a project's pack version from the nearest
+`Directory.Build.props` when the project declares none (the props file
+is the edit site, apply routes it to the nuget patch; non-semver
+inherited spellings warn), MSBuild property-expression central rows
+warn `unevaluated-property`, and the real public CPM replay is recorded
+in `docs/replay-nuget-cpm.md` (GeoTimeZone, TwilightBoxart; slngen and
+DedicatedThreadPool triage). The Docker cell discovers the suffixed
+manifest variants (`Dockerfile.<suffix>`, `<stem>.Dockerfile`) across the
+walk, adapter and apply-shell routing, with the variant discriminator
+qualifying the directory-derived identity (`services/api/Dockerfile.dev`
+→ `api.dev`; a root variant keeps its manifest path). The Maven/Gradle
+cell reads the inherited `version` project property from the nearest
+`gradle.properties` (edit site in the props file; the build file's own
+`version = …` wins) and ships the `mvn deploy` (dry: `package`) /
+`gradle publish` (dry: `--dry-run`) argv grammar — publishing stays the
+disabled shape until an exact Maven Central probe (which needs the
+groupId the package model does not carry) exists. The RubyGems cell
+ships `gem build` / `gem push` (dry: build only), the `GEM_HOST_API_KEY`
+auth variable, the rubygems.org API v2 version probe, and flips
+`publishable = true`. Remaining corpus-lane replays for the Maven/
+RubyGems/Docker cells stay recorded-open.)*
+
 ### YEAR 3 — Moat & platform
 
 | Milestone | Scope | Gate |

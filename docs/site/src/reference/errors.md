@@ -80,6 +80,7 @@ repository path column names the page file to open.
 | `E-PLAN-UNREWRITABLE` | planner cascade rewriter (M1.9, A.2) | `docs/errors/E-PLAN-UNREWRITABLE.md` |
 | `E-PLAN-MAINTENANCE` | planner maintenance-line guard (§10.3, ADR-0027) | `docs/errors/E-PLAN-MAINTENANCE.md` |
 | `E-PLAN-CHANGE-FILE` | planner change-file unknown package (§9.4, ADR-0028) | `docs/errors/E-PLAN-CHANGE-FILE.md` |
+| `E-PLAN-CONFLICT` | planner shared-site conflicting targets | `docs/errors/E-PLAN-CONFLICT.md` |
 | `E-CFG-MAINTENANCE` | config maintenance-branch entry (§10.3, ADR-0027) | `docs/errors/E-CFG-MAINTENANCE.md` |
 | `E-CFG-INIT` | the `halyard init` zero-config scaffold refusals (§16.1/§16.2, ADR-0029) | `docs/errors/E-CFG-INIT.md` |
 | `E-LOCK-PARSE` | lockfile patch seam (M3.2, §9.2 · M3.4, §9.3) | `docs/errors/E-LOCK-PARSE.md` |

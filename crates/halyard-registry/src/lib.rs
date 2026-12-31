@@ -480,6 +480,96 @@ impl Registry for Nuget {
     }
 }
 
+/// The rubygems.org version client (the `RubyGems` cell's probe arm,
+/// ADR-0061): one GET per probe over the documented RubyGems.org API
+/// v2 endpoint `GET https://rubygems.org/api/v2/rubygems/<name>/versions/<version>.json`
+/// (verified live: an existing gem version answers 200 with the version
+/// object, a missing gem or version answers 404). The contract mirrors
+/// [`Nuget`]: `404` => not published, `200` => published, everything
+/// else fail-closed (`E-REG-*`).
+pub struct RubyGems {
+    transport: Arc<dyn HttpTransport>,
+    registry_base: String,
+}
+
+impl RubyGems {
+    /// A client over `transport` probing the real rubygems.org API.
+    #[must_use]
+    pub fn new(transport: Arc<dyn HttpTransport>) -> Self {
+        Self::with_registry_base(transport, "https://rubygems.org")
+    }
+
+    /// A client probing a different API base (contract tests, private
+    /// gem servers).
+    #[must_use]
+    pub fn with_registry_base(transport: Arc<dyn HttpTransport>, registry_base: &str) -> Self {
+        Self {
+            transport,
+            registry_base: registry_base.trim_end_matches('/').to_owned(),
+        }
+    }
+
+    /// The version endpoint URL of `name` at `version`.
+    ///
+    /// # Errors
+    ///
+    /// [`RegistryError::Name`] when `name` is not a valid gem name
+    /// (empty, whitespace, `/`, or a character outside the gem-name
+    /// grammar).
+    pub fn probe_url(&self, name: &str, version: &str) -> Result<String, RegistryError> {
+        validate_gem_name(name)?;
+        let base = self.registry_base.as_str();
+        Ok(format!(
+            "{base}/api/v2/rubygems/{name}/versions/{version}.json"
+        ))
+    }
+}
+
+impl Registry for RubyGems {
+    fn published(&self, name: &str, version: &str) -> Result<bool, RegistryError> {
+        let url = self.probe_url(name, version)?;
+        let response = self.transport.execute(HttpRequest {
+            method: "GET",
+            url,
+            headers: Vec::new(),
+            body: None,
+        })?;
+        if response.status == 404 {
+            return Ok(false);
+        }
+        if response.status != 200 {
+            return Err(RegistryError::Protocol {
+                message: format!(
+                    "the RubyGems API answered {} for {name} {version} (expected 200 or 404)",
+                    response.status
+                ),
+            });
+        }
+        Ok(true)
+    }
+}
+
+/// Gem-name validation: ASCII letters/digits plus `.`, `_`, `-` (the
+/// `RubyGems` name grammar), no whitespace or separators — the probe
+/// never sends an invalid name.
+fn validate_gem_name(name: &str) -> Result<(), RegistryError> {
+    let valid = !name.is_empty()
+        && !name.chars().any(char::is_whitespace)
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '_' || c == '-');
+    if valid {
+        Ok(())
+    } else {
+        Err(RegistryError::Name {
+            message: format!(
+                "{name:?} is not a valid `RubyGems` name (ASCII letters, digits, '.', '_' and \
+                 '-') — the probe never sends an invalid name"
+            ),
+        })
+    }
+}
+
 /// `NuGet` package-ID validation: ASCII letters/digits plus `.`, `-`,
 /// `_` — the characters the flat-container `LOWER_ID` path segment can
 /// carry; whitespace and empties never reach the wire.

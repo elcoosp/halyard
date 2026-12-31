@@ -27,11 +27,11 @@
 //! edge drives the cascade. Every requirement string (`>= 1.1.4`, the
 //! pessimistic `~>`) is a foreign grammar and rides verbatim (ADR-0006).
 //!
-//! `RubyGems` publishing carries no argv arm yet — the documented flow
-//! pushes a *built* `.gem` (`gem push squid-utils-0.1.0.gem`) whose
-//! credential surface is the local `~/.gem/credentials` file — so rows
-//! carry `publishable = false` (the engine's disabled shape; ADR-0061
-//! D5).
+//! `RubyGems` publishing rides the documented two-step flow (ADR-0061
+//! continued — `publish::gem_build_args` / `publish::gem_push_args`):
+//! `gem build <gemspec>` then `gem push <name>-<version>.gem`, the
+//! credential carried by the documented `GEM_HOST_API_KEY` environment
+//! pair.
 
 use halyard_core::EcosystemAdapter;
 use halyard_core::discover::{
@@ -43,6 +43,8 @@ use semver::Version;
 
 pub mod edit;
 pub mod grammar;
+pub mod publish;
+pub use publish::{gem_build_args, gem_push_args};
 
 /// The rubygems-family adapter (§7.3 discovery + manifest-edit subset).
 #[derive(Clone, Copy, Debug, Default)]
@@ -221,11 +223,11 @@ fn row(
         manifest: manifest_path.to_owned(),
         version,
         version_source: RawVersionSource::Local,
-        // ADR-0061 D5: no RubyGems publish argv arm exists (publishing
-        // pushes a built `.gem` and the documented credential surface is
-        // the local `~/.gem/credentials` file) — the row versions and
-        // tags, and the publish engine records the disabled shape.
-        publishable: false,
+        // ADR-0061 continued: the `gem build`/`gem push` argv arm
+        // landed (the documented two-step flow, `publish::gem_build_args`
+        // / `publish::gem_push_args`); the credential rides the
+        // documented `GEM_HOST_API_KEY` environment pair (I7).
+        publishable: true,
         deps,
         tag_template: None,
         changelog: None,

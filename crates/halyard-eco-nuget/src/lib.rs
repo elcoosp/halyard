@@ -163,6 +163,28 @@ impl EcosystemAdapter for NuGetAdapter {
             central.insert(path.to_owned(), central::parse_central_props(text));
         }
 
+        // The shared property files: every `Directory.Build.props` in
+        // the tree, parsed once (the documented directory-scoped import
+        // — the nearest one wins). Only its literal pack-version
+        // properties are modeled; the rest of its property surface is
+        // evaluation semantics and stays warned. A props file that is
+        // not UTF-8 or does not parse is consumed unmodeled.
+        let mut build_props: std::collections::BTreeMap<String, grammar::Csproj> =
+            std::collections::BTreeMap::new();
+        for path in ctx.tree().filter(|path| {
+            *path == "Directory.Build.props" || path.ends_with("/Directory.Build.props")
+        }) {
+            let Some(bytes) = ctx.file(path) else {
+                continue;
+            };
+            let Ok(text) = std::str::from_utf8(bytes) else {
+                continue;
+            };
+            if let Ok(props) = grammar::parse_csproj(text, path) {
+                build_props.insert(path.to_owned(), props);
+            }
+        }
+
         let mut parsed: Vec<Parsed> = Vec::new();
         for path in &paths {
             let bytes = ctx.file(path).ok_or_else(|| DiscoverError::Io {
@@ -193,7 +215,15 @@ impl EcosystemAdapter for NuGetAdapter {
         let mut packages = Vec::new();
         for project in &parsed {
             let central_scope = nearest_central(&project.dir, &central);
-            if let Some(row) = row(project, &identities, ctx, shared_props, central_scope)? {
+            let inherited = nearest_build_props(&project.dir, &build_props);
+            if let Some(row) = row(
+                project,
+                &identities,
+                ctx,
+                shared_props,
+                central_scope,
+                inherited,
+            )? {
                 packages.push(row);
             }
         }
@@ -246,6 +276,30 @@ fn nearest_central<'a>(
     }
 }
 
+/// The nearest `Directory.Build.props` to a project directory (the
+/// directory itself first, then each ancestor up to the repository
+/// root) — the `MSBuild` directory-scoped import rule.
+fn nearest_build_props<'a>(
+    dir: &str,
+    build_props: &'a std::collections::BTreeMap<String, grammar::Csproj>,
+) -> Option<(&'a str, &'a grammar::Csproj)> {
+    let mut scope = dir;
+    loop {
+        let candidate = if scope.is_empty() {
+            "Directory.Build.props".to_owned()
+        } else {
+            format!("{scope}/Directory.Build.props")
+        };
+        if let Some((path, props)) = build_props.get_key_value(&candidate) {
+            return Some((path.as_str(), props));
+        }
+        if scope.is_empty() {
+            return None;
+        }
+        scope = scope.rsplit_once('/').map_or("", |(parent, _)| parent);
+    }
+}
+
 /// Builds one raw package row from a parsed project (§6.1 merge row);
 /// `None` for the declines (a classic project file, a conditioned
 /// root).
@@ -255,6 +309,7 @@ fn row(
     ctx: &DiscoverCtx,
     shared_props: bool,
     central_scope: Option<(&str, &central::CentralProps)>,
+    inherited: Option<(&str, &grammar::Csproj)>,
 ) -> Result<Option<RawPackage>, DiscoverError> {
     let csproj = &project.csproj;
     if csproj.conditioned_root {
@@ -282,8 +337,9 @@ fn row(
             code: "ignored-section",
             subject: owner.clone(),
             message: "a Directory.Build.props/Directory.Build.targets import is in the \
-                      tree — imported property values are evaluation semantics a plan \
-                      does not evaluate (the project file's own rows still plan)"
+                      tree — the nearest Directory.Build.props' literal pack version is \
+                      inherited when the project declares none; other imported property \
+                      values are evaluation semantics a plan does not evaluate"
                 .to_owned(),
         });
     }
@@ -300,7 +356,8 @@ fn row(
     // The pack version (§3 of the research note): `PackageVersion` →
     // `Version` → the `VersionPrefix`/`VersionSuffix` composite → none.
     let manifest = rel_path(&project.manifest)?;
-    let (version_value, version_site) = resolve_version(csproj, &manifest, &owner, &mut warnings);
+    let (version_value, version_site) =
+        resolve_version(csproj, inherited, &manifest, &owner, &mut warnings);
     let deps = reference_deps(
         project,
         identities,
@@ -346,6 +403,7 @@ fn row(
 /// unpublishable, never rewritten.
 fn resolve_version(
     csproj: &grammar::Csproj,
+    inherited: Option<(&str, &grammar::Csproj)>,
     manifest: &RelPath,
     owner: &str,
     warnings: &mut Vec<DiscoveryWarning>,
@@ -386,11 +444,73 @@ fn resolve_version(
         });
         return (None, None);
     }
+    // A conditioned/tainted own version property leaves the pack-time
+    // version indeterminate: never fall through to the imported
+    // `Directory.Build.props` value (MSBuild may pick either).
+    if csproj.version_shadowed {
+        warnings.push(DiscoveryWarning {
+            code: "no-version",
+            subject: owner.to_owned(),
+            message: "the project declares a conditioned version property — the pack-time \
+                      version is indeterminate and no imported value is planned"
+                .to_owned(),
+        });
+        return (None, None);
+    }
+    // The project declares no version of its own: the nearest
+    // `Directory.Build.props` is the MSBuild import that supplies the
+    // defaults — its literal `<PackageVersion>`/`<Version>` is the
+    // inherited site (the props file carries the bytes the plan edits).
+    if let Some((props_path, props)) = inherited {
+        let slot = props
+            .package_version
+            .as_ref()
+            .or(props.version.as_ref())
+            .cloned();
+        if let Some(field) = slot {
+            if let Ok(value) = Version::parse(&field.text) {
+                if let Ok(file) = rel_path(props_path) {
+                    return (
+                        Some(value),
+                        Some(ManifestSite {
+                            file,
+                            spans: vec![field.span],
+                        }),
+                    );
+                }
+            } else {
+                warnings.push(DiscoveryWarning {
+                    code: "non-canonical-version",
+                    subject: owner.to_owned(),
+                    message: format!(
+                        "version {:?} imported from {} is a spelling the plan contract \
+                         cannot render; package treated as unpublishable and never \
+                         rewritten",
+                        field.text, props_path
+                    ),
+                });
+                return (None, None);
+            }
+        }
+        if props.version_prefix.is_some() || props.version_suffix.is_some() {
+            warnings.push(DiscoveryWarning {
+                code: "non-canonical-version",
+                subject: owner.to_owned(),
+                message: format!(
+                    "the version resolves through the VersionPrefix/VersionSuffix \
+                     composite imported from {props_path} — evaluation semantics a plan \
+                     does not compute; package treated as unpublishable and never \
+                     rewritten"
+                ),
+            });
+            return (None, None);
+        }
+    }
     warnings.push(DiscoveryWarning {
         code: "no-version",
         subject: owner.to_owned(),
-        message: "no <PackageVersion> or <Version> in the project and no imported value \
-                  is evaluated; package treated as unpublished"
+        message: "no <PackageVersion> or <Version> in the project and no inherited \
+                  Directory.Build.props value; package treated as unpublished"
             .to_owned(),
     });
     (None, None)
@@ -497,6 +617,18 @@ fn package_reference_deps(
             None
         };
         let (raw, site) = if let Some((path, version)) = central_row {
+            if version.version.contains("$(") {
+                warnings.push(DiscoveryWarning {
+                    code: "unevaluated-property",
+                    subject: owner.to_owned(),
+                    message: format!(
+                        "the central version row for {:?} is the MSBuild expression {:?} — \
+                         property evaluation is not modeled; the row keeps its raw text \
+                         and is never rewritten or cascaded",
+                        include.text, version.version
+                    ),
+                });
+            }
             (
                 version.version.clone(),
                 ManifestSite {

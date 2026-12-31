@@ -407,3 +407,26 @@ fn an_element_body_version_override_swaps_in_place() {
     assert_eq!((second.applied, second.skipped), (0, 1), "idempotent");
     assert_eq!(second.content, out.content);
 }
+
+/// The inherited `Directory.Build.props` version is an editable slot:
+/// a patch at its `<Version>` element's span swaps in place and the
+/// project files stay untouched.
+#[test]
+fn a_directory_build_props_version_swaps_in_place() {
+    let props = "<Project>\n  <PropertyGroup>\n    <Version>2.4.0</Version>\n  </PropertyGroup>\n</Project>\n";
+    let file = RelPath::new("Directory.Build.props").expect("fixture path");
+    let patches = [patch(props, "2.4.0", "2.5.0")];
+    let out = NuGetAdapter::new()
+        .edit_versions(&file, props.as_bytes(), &patches)
+        .expect("applies");
+    assert_eq!((out.applied, out.skipped), (1, 0));
+    assert_eq!(
+        String::from_utf8(out.content).expect("utf-8"),
+        props.replace("<Version>2.4.0", "<Version>2.5.0")
+    );
+    let nested = RelPath::new("src/Directory.Build.props").expect("fixture path");
+    let out = NuGetAdapter::new()
+        .edit_versions(&nested, props.as_bytes(), &patches)
+        .expect("nested props route to the same slot");
+    assert_eq!(out.applied, 1);
+}

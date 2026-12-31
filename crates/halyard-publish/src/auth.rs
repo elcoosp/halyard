@@ -188,6 +188,13 @@ pub fn variables_for(target: &PublishTarget) -> Vec<String> {
         // keep the tool's own NuGet.config credential store as the
         // absence posture.
         "nuget" => vec!["NUGET_API_KEY".to_owned()],
+        // The RubyGems auth arm (the §17 M8 `RubyGems` cell's argv-arm
+        // half, ADR-0061 continued): `gem push` documents
+        // `GEM_HOST_API_KEY` — *"An API key used to authenticate against
+        // the gem server instead of the key stored in `~/.gem/credentials`"*
+        // — and the key rides the environment pair, never argv (I7).
+        // Absence keeps the tool's own credentials file as the posture.
+        "rubygems" => vec!["GEM_HOST_API_KEY".to_owned()],
         _ => Vec::new(),
     }
 }
@@ -253,11 +260,14 @@ impl EnvPublishAuth {
     /// before the run instead of injected into a doomed spawn.
     pub fn capture() -> Result<Self, PublishError> {
         let mut table = BTreeMap::new();
-        let documented: [&str; 4] = [
+        let documented: [&str; 7] = [
             "CARGO_REGISTRY_TOKEN",
             "CARGO_REGISTRIES_CRATES_IO_TOKEN",
             "NPM_TOKEN",
             "NODE_AUTH_TOKEN",
+            "UV_PUBLISH_TOKEN",
+            "NUGET_API_KEY",
+            "GEM_HOST_API_KEY",
         ];
         let mut empty: Vec<String> = Vec::new();
         for name in documented {

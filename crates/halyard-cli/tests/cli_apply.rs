@@ -490,3 +490,70 @@ fn apply_rewrites_the_central_row_and_cascades_the_pinned_project() -> Result<()
     );
     Ok(())
 }
+
+fn build_nuget_build_props_workspace(label: &str) -> Result<GitFixture, BoxError> {
+    let dir = fixture_dir(label)?;
+    let mut fx = GitFixture::init_in(&dir)?;
+    let scaffold = vec![
+        (
+            "Directory.Build.props".to_owned(),
+            concat!(
+                "<Project>\n",
+                "  <PropertyGroup>\n",
+                "    <Version>2.4.0</Version>\n",
+                "  </PropertyGroup>\n",
+                "</Project>\n",
+            )
+            .to_owned(),
+        ),
+        (
+            "src/lib/Lib.csproj".to_owned(),
+            concat!(
+                "<Project Sdk=\"Microsoft.NET.Sdk\">\n",
+                "  <PropertyGroup>\n",
+                "    <TargetFramework>net10.0</TargetFramework>\n",
+                "    <PackageId>Contoso.Lib</PackageId>\n",
+                "  </PropertyGroup>\n",
+                "</Project>\n",
+            )
+            .to_owned(),
+        ),
+    ];
+    fx.commit_with(&CommitSpec::files(
+        scaffold,
+        "chore: scaffold directory build props workspace",
+    ))?;
+    fx.commit_with(&CommitSpec::files(
+        vec![(
+            "src/lib/README.md".to_owned(),
+            "the lib changes\n".to_owned(),
+        )],
+        "feat: the lib changes",
+    ))?;
+    Ok(fx)
+}
+
+/// `halyard apply` on a repo whose version lives in
+/// `Directory.Build.props`: the inherited version moves 2.4.0 → 2.5.0
+/// in the props file and the project file keeps every byte.
+#[test]
+fn apply_rewrites_the_inherited_directory_build_props_version() -> Result<(), BoxError> {
+    let fx = build_nuget_build_props_workspace("nuget-build-props")?;
+    let (ok, out) = halyard(fx.root(), &["apply"])?;
+    assert!(ok, "apply failed: {out}");
+    let props = std::fs::read_to_string(fx.root().join("Directory.Build.props"))?;
+    assert!(
+        props.contains("<Version>2.5.0</Version>"),
+        "the inherited version moved in place: {props}"
+    );
+    assert!(
+        props.contains("  <PropertyGroup>\n    <Version>2.5.0</Version>\n  </PropertyGroup>"),
+        "the props markup never moves: {props}"
+    );
+    let lib = std::fs::read_to_string(fx.root().join("src/lib/Lib.csproj"))?;
+    assert!(
+        !lib.contains("2.5.0") && !lib.contains("Version"),
+        "the project file keeps its bytes: {lib}"
+    );
+    Ok(())
+}

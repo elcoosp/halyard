@@ -63,6 +63,11 @@ pub struct Csproj {
     /// `<IsPackable>false</IsPackable>` (the documented default is
     /// `true`).
     pub unpackable: bool,
+    /// A conditioned or tainted `<Version>`/`<PackageVersion>` (or
+    /// prefix/suffix) property was seen but consumed unmodeled — the
+    /// pack-time version is indeterminate, so an imported
+    /// `Directory.Build.props` value must not be planned in its place.
+    pub version_shadowed: bool,
     /// `<PackageReference>` rows, document order.
     pub package_refs: Vec<PackageRef>,
     /// `<ProjectReference>` rows, document order.
@@ -601,6 +606,20 @@ impl<'a> Scanner<'a> {
         }))
     }
 
+    /// Marks the pack-version property family as indeterminate when a
+    /// conditioned/tainted version property is consumed unmodeled.
+    fn shadow_version_slot(&mut self, slot: PropertySlot) {
+        if matches!(
+            slot,
+            PropertySlot::PackageVersion
+                | PropertySlot::Version
+                | PropertySlot::VersionPrefix
+                | PropertySlot::VersionSuffix
+        ) {
+            self.csproj.version_shadowed = true;
+        }
+    }
+
     /// The capture slot for a new element inside the current one.
     fn capture_for(&mut self, name: &str, attrs: &[AttrField], conditioned: bool) -> Capture {
         let Some(parent) = self.stack.last() else {
@@ -632,7 +651,8 @@ impl<'a> Scanner<'a> {
             (Capture::Project, "ItemGroup") => Capture::ItemGroup,
             (Capture::PropertyGroup, _) => {
                 if parent_conditioned {
-                    if PropertySlot::of(name).is_some() {
+                    if let Some(slot) = PropertySlot::of(name) {
+                        self.shadow_version_slot(slot);
                         self.csproj.warnings.push(ScanWarning {
                             code: "ignored-section",
                             message: format!(
@@ -644,6 +664,9 @@ impl<'a> Scanner<'a> {
                     return Capture::None;
                 }
                 if conditioned {
+                    if let Some(slot) = PropertySlot::of(name) {
+                        self.shadow_version_slot(slot);
+                    }
                     self.csproj.warnings.push(ScanWarning {
                         code: "ignored-section",
                         message: format!(

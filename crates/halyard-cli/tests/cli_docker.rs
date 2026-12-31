@@ -259,3 +259,66 @@ fn colliding_fallback_identities_refuse_duplicate() -> Result<(), BoxError> {
     );
     Ok(())
 }
+
+/// Two suffixed manifests in one directory discover as distinct rows
+/// (the variant discriminator qualifies the directory identity) and the
+/// walk feeds both through discovery to apply.
+#[test]
+fn suffixed_dockerfile_variants_plan_and_apply() -> Result<(), BoxError> {
+    let dir = fixture_dir("docker-variants")?;
+    let mut fx = GitFixture::init_in(&dir)?;
+    fx.commit_with(&CommitSpec::files(
+        vec![
+            (
+                "services/api/Dockerfile".to_owned(),
+                "FROM alpine:3.20\nLABEL org.opencontainers.image.version=\"1.0.0\"\n".to_owned(),
+            ),
+            (
+                "services/api/Dockerfile.dev".to_owned(),
+                "FROM alpine:3.20\nLABEL org.opencontainers.image.version=\"2.0.0\"\n".to_owned(),
+            ),
+        ],
+        "chore: scaffold the docker variants",
+    ))?;
+    fx.commit_with(&CommitSpec::files(
+        vec![(
+            "services/api/readme.md".to_owned(),
+            "the app changes\n".to_owned(),
+        )],
+        "feat: the app changes",
+    ))?;
+    let (out, text) = halyard(fx.root(), &["plan", "--format", "json"])?;
+    assert!(out.status.success(), "the variants plan: {text}");
+    let value: serde_json::Value = serde_json::from_str(
+        text.trim_start_matches(char::is_whitespace)
+            .trim_start_matches(|c: char| c != '{'),
+    )
+    .map_err(|e| format!("the report is JSON: {e}\n{text}"))?;
+    let releases = value
+        .get("releases")
+        .and_then(serde_json::Value::as_array)
+        .ok_or("releases is an array")?;
+    let mut names: Vec<&str> = releases
+        .iter()
+        .filter_map(|row| row.get("package").and_then(serde_json::Value::as_str))
+        .collect();
+    names.sort_unstable();
+    assert_eq!(
+        names,
+        vec!["api", "api.dev"],
+        "both variants discover: {text}"
+    );
+    let (out, text) = halyard(fx.root(), &["apply"])?;
+    assert!(out.status.success(), "apply failed: {text}");
+    let base = std::fs::read_to_string(fx.root().join("services/api/Dockerfile"))?;
+    assert!(
+        base.contains("org.opencontainers.image.version=\"1.1.0\""),
+        "{base}"
+    );
+    let dev = std::fs::read_to_string(fx.root().join("services/api/Dockerfile.dev"))?;
+    assert!(
+        dev.contains("org.opencontainers.image.version=\"2.1.0\""),
+        "{dev}"
+    );
+    Ok(())
+}

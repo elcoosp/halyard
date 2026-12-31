@@ -114,3 +114,18 @@ variable the auth seam's env capture could carry):
 
 The artifact naming convention (implied by the documented example:
 name, hyphen, version, `.gem`): `squid-utils-0.1.0.gem`.
+
+## Update 2026-12-31 — the publish arm and the rubygems.org probe
+
+The RubyGems environment-variables guide documents
+`GEM_HOST_API_KEY` — *"An API key used to authenticate against the gem
+server instead of the key stored in `~/.gem/credentials`."* — so the
+auth seam resolves `GEM_HOST_API_KEY`. The argv arm is the documented
+two-step flow: `gem build <gemspec>` (the `gem build GEMSPEC_FILE`
+command; the artifact lands in the current directory as
+`<name>-<version>.gem`) then `gem push <name>-<version>.gem` (`gem push`
+has no documented dry form; the dry forecast runs the build half only).
+The resume/visibility probe uses the documented RubyGems.org API v2
+version endpoint `GET https://rubygems.org/api/v2/rubygems/<name>/versions/<version>.json`
+(verified live: 200 for an existing version, 404 for a missing gem or
+version).

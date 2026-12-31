@@ -385,6 +385,22 @@ pub fn discover_repo(root: &Path, input: &DiscoverInput) -> Result<Discovery, Di
     discover_from_ctx(&ctx, input)
 }
 
+/// The docker adapter's manifest-name grammar (the documented default
+/// `Dockerfile` plus the `-f`-named variants `Dockerfile.<suffix>` and
+/// `<stem>.dockerfile`).
+fn is_docker_manifest(path: &str) -> bool {
+    let name = path.rsplit('/').next().unwrap_or(path);
+    if name == "Dockerfile" {
+        return true;
+    }
+    if let Some(suffix) = name.strip_prefix("Dockerfile.") {
+        return !suffix.is_empty();
+    }
+    name.rsplit_once('.').is_some_and(|(stem, extension)| {
+        !stem.is_empty() && extension.eq_ignore_ascii_case("dockerfile")
+    })
+}
+
 /// Walks `root` and reads every manifest-shaped file — plus the
 /// config-declared `[[generic]]` version files — into a
 /// [`DiscoverCtx`].
@@ -464,6 +480,11 @@ pub fn collect_ctx(
             || rel == "settings.gradle.kts"
             || rel.ends_with("/settings.gradle")
             || rel.ends_with("/settings.gradle.kts")
+            // The Gradle project-property file: the `version` property
+            // is the inherited version site of a build file with no
+            // `version = …` assignment (root and nested).
+            || rel == "gradle.properties"
+            || rel.ends_with("/gradle.properties")
             // M8 (ADR-0059): the nuget adapter owns the SDK-style
             // project-file grammar — `.csproj`, `.vbproj` and `.fsproj`
             // all join the walk.
@@ -473,12 +494,11 @@ pub fn collect_ctx(
             // M8 (ADR-0061): the rubygems adapter owns the `.gemspec`
             // grammar — every gemspec file joins the walk.
             || rel.ends_with(".gemspec")
-            // M8 (ADR-0063): the docker adapter owns the `Dockerfile`
-            // grammar — the documented default build input joins the
-            // walk (root and nested; suffixed variants are the
-            // recorded-open superset).
-            || rel == "Dockerfile"
-            || rel.ends_with("/Dockerfile")
+            // M8 (ADR-0063): the docker adapter owns the Docker
+            // manifest grammar — the documented default build input and
+            // its suffixed variants (`Dockerfile.<suffix>`,
+            // `<stem>.Dockerfile`) join the walk.
+            || is_docker_manifest(&rel)
             // M8 (ADR-0064): the blood adapter owns the package.blood /
             // workspace.blood block-literal grammar — every manifest
             // joins the walk (root and nested).
@@ -490,7 +510,12 @@ pub fn collect_ctx(
             // management files — every `Directory.Packages.props` joins
             // the walk (root and nested, the NuGet scope rule).
             || rel == "Directory.Packages.props"
-            || rel.ends_with("/Directory.Packages.props");
+            || rel.ends_with("/Directory.Packages.props")
+            // The shared MSBuild defaults file: the nearest
+            // `Directory.Build.props` supplies a project's inherited
+            // pack version (root and nested).
+            || rel == "Directory.Build.props"
+            || rel.ends_with("/Directory.Build.props");
         if !is_manifest {
             continue;
         }

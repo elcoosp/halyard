@@ -20,7 +20,7 @@ use halyard_publish::{
     AuthOutcome, PublishAuth, PublishEffect, PublishError, PublishTarget, TargetRouter,
     scrub_secrets,
 };
-use halyard_registry::{CratesIo, Npm, Nuget, PyPi, RegistrySleeper};
+use halyard_registry::{CratesIo, Npm, Nuget, PyPi, RegistrySleeper, RubyGems};
 
 /// The production spawn effect: `dry` selects the tool's documented
 /// dry form (`cargo publish --dry-run --offline` / `pnpm publish
@@ -57,23 +57,20 @@ impl SpawnPublishEffect {
     }
 }
 
-impl PublishEffect for SpawnPublishEffect {
-    fn publish(&self, target: &PublishTarget) -> Result<(), PublishError> {
-        // The auth seam resolves before the spawn: a misconfiguration
-        // (E-PUB-AUTH) refuses without touching the tool, absence
-        // injects nothing (the tool's own credential store governs).
-        let credential = match self.auth.credentials(target) {
-            Ok(AuthOutcome::Token(credential)) => Some(credential),
-            Ok(AuthOutcome::Absent) => None,
-            Err(error) => return Err(error),
-        };
+impl SpawnPublishEffect {
+    /// The per-ecosystem argv steps (the adapter grammars own the
+    /// tables; the shell owns the spawn order).
+    fn publish_steps(
+        &self,
+        target: &PublishTarget,
+    ) -> Result<Vec<(&'static str, Vec<String>)>, PublishError> {
         // The spawn steps: every ecosystem's grammar owns its argv
         // table; the nuget arm (the §17 M8 `NuGet` cell's argv arm,
         // ADR-0059) is the documented two-step flow — pack then push
         // (the push reference: *"The command pushes an existing
         // package. It doesn't create a package. To create a package,
         // use `dotnet pack`."*).
-        let steps: Vec<(&'static str, Vec<String>)> = match target.ecosystem.as_str() {
+        Ok(match target.ecosystem.as_str() {
             "cargo" => {
                 // `--manifest-path` is resolved against the repo root
                 // (the paths in the publication are repo-relative);
@@ -115,6 +112,44 @@ impl PublishEffect for SpawnPublishEffect {
             // index); the token rides the auth seam's environment pair
             // (UV_PUBLISH_TOKEN, the documented `--token` variable).
             "pypi" => vec![("uv", halyard_eco_pypi::uv_publish_args(self.dry))],
+            // RubyGems (ADR-0061 continued): the documented two-step
+            // flow — `gem build <gemspec>` builds the `.gem` in the
+            // package root, `gem push <name>-<version>.gem` uploads it
+            // (`docs/research/rubygems-grammars.md` §4). `gem push` has
+            // no documented dry form: the dry forecast runs the build
+            // half only (no flag invented, ADR-0033). The credential
+            // rides `GEM_HOST_API_KEY` through the auth seam (I7).
+            "rubygems" => {
+                let gemspec = target
+                    .manifest
+                    .rsplit('/')
+                    .next()
+                    .unwrap_or(&target.manifest)
+                    .to_owned();
+                let build = halyard_eco_rubygems::gem_build_args(&gemspec);
+                if self.dry {
+                    vec![("gem", build)]
+                } else {
+                    let push =
+                        halyard_eco_rubygems::gem_push_args(&target.package, &target.version);
+                    vec![("gem", build), ("gem", push)]
+                }
+            }
+            // Maven/Gradle (ADR-0058 continued): the adapter's argv
+            // grammar — `mvn deploy` (dry: the documented `package`
+            // phase) for a pom.xml row, `gradle publish` (dry:
+            // `--dry-run`, the documented `-m` flag) for a Gradle
+            // build file. The auth seam resolves no variable for these
+            // ecosystems (the tools' own settings files govern).
+            "maven" => {
+                if target.manifest.ends_with("build.gradle")
+                    || target.manifest.ends_with("build.gradle.kts")
+                {
+                    vec![("gradle", halyard_eco_maven::gradle_publish_args(self.dry))]
+                } else {
+                    vec![("mvn", halyard_eco_maven::mvn_deploy_args(self.dry))]
+                }
+            }
             // The documented two-step flow (ADR-0059 continued, the
             // VERIFIED grammar in `docs/research/nuget-grammars.md`
             // §11): bare `dotnet pack` (the quickstart's own command —
@@ -149,12 +184,27 @@ impl PublishEffect for SpawnPublishEffect {
                     ecosystem: target.ecosystem.clone(),
                     message: format!(
                         "no publish tool grammar for ecosystem {other:?} — the adapter tables \
-                         cover cargo, npm, pypi and nuget (§13.4); extending one is an ADR"
+                         cover cargo, npm, pypi, nuget, rubygems and maven/gradle (§13.4); \
+                         extending one is an ADR"
                     ),
                     retryable: false,
                 });
             }
+        })
+    }
+}
+
+impl PublishEffect for SpawnPublishEffect {
+    fn publish(&self, target: &PublishTarget) -> Result<(), PublishError> {
+        // The auth seam resolves before the spawn: a misconfiguration
+        // (E-PUB-AUTH) refuses without touching the tool, absence
+        // injects nothing (the tool's own credential store governs).
+        let credential = match self.auth.credentials(target) {
+            Ok(AuthOutcome::Token(credential)) => Some(credential),
+            Ok(AuthOutcome::Absent) => None,
+            Err(error) => return Err(error),
         };
+        let steps = self.publish_steps(target)?;
         for (tool, args) in steps {
             let mut command = Command::new(tool);
             command
@@ -271,7 +321,14 @@ pub fn publish_router(
         // VERIFIED `PackageBaseAddress` grammar,
         // `docs/research/nuget-grammars.md` §11) — the resume/visibility
         // half of the cell's acceptance row.
-        .with("nuget.org", Arc::new(Nuget::new(Arc::clone(&transport))));
+        .with("nuget.org", Arc::new(Nuget::new(Arc::clone(&transport))))
+        // The rubygems.org probe arm (ADR-0061 continued): the plan
+        // contract's `rubygems.org` registry name routes to the API v2
+        // version probe.
+        .with(
+            "rubygems.org",
+            Arc::new(RubyGems::new(Arc::clone(&transport))),
+        );
     // Distinct target registry names, sorted (I3): the resolution reads
     // local files only, so the iteration order cannot change outcomes —
     // but a deterministic decline order keeps the refusal message
@@ -288,6 +345,7 @@ pub fn publish_router(
             || name == "npm"
             || name == "pypi"
             || name == "nuget.org"
+            || name == "rubygems.org"
         {
             continue;
         }

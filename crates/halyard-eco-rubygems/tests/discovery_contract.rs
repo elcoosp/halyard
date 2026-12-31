@@ -83,8 +83,8 @@ fn a_literal_gemspec_discovers_as_a_rubygems_row() {
         Some("2.3.0".to_owned())
     );
     assert_eq!(row.version_source, RawVersionSource::Local);
-    // The honest publish posture (ADR-0061): no argv arm yet.
-    assert!(!row.publishable);
+    // The argv arm landed (ADR-0061 continued): the row is publishable.
+    assert!(row.publishable);
     // The edit site: the version literal's inner bytes (quotes never
     // join the span).
     let site = row.version_site.as_ref().expect("an edit site");

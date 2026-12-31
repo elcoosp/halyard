@@ -175,3 +175,20 @@ competitor's private convention.
   <https://github.com/opencontainers/image-spec/blob/main/annotations.md>
 - `docker image pull` reference (the `docker.io` default):
   <https://docs.docker.com/reference/cli/docker/image/pull/>
+
+## Update 2026-12-31 — suffixed manifest variants (D2/D6 narrowed)
+
+The Dockerfile reference's `docker build` flag list documents `-f,
+--file Name of the Dockerfile (default: PATH/Dockerfile)`, and the
+build-context guide's own example uses `test.Dockerfile` — the `-f`
+named variants are real manifests. The cell now scans `Dockerfile`,
+`Dockerfile.<suffix>` (non-empty suffix) and `<stem>.dockerfile`
+(ASCII-case-insensitive extension, non-empty stem). Identity rule: the
+title label still wins; otherwise the literal `Dockerfile` keeps the
+containing directory's name (root → manifest path), and a variant
+qualifies the directory name with its discriminator
+(`services/api/Dockerfile.dev` → `api.dev`, `services/api/worker.Dockerfile`
+→ `api.worker`); a root-level variant has no directory to qualify and
+keeps its manifest path. Stage-reachability, the ARG-interpolated label
+grammar, the `docker build`/`docker push` argv arm and the docker.io
+probe remain open (D6).

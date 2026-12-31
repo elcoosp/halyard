@@ -53,6 +53,7 @@ link would rot with the page paths).
 | `E-PLAN-UNREWRITABLE` | [E-PLAN-UNREWRITABLE.md](E-PLAN-UNREWRITABLE.md) | planner cascade rewriter (M1.9, A.2) |
 | `E-PLAN-MAINTENANCE` | [E-PLAN-MAINTENANCE.md](E-PLAN-MAINTENANCE.md) | planner maintenance-line guard (§10.3, ADR-0027) |
 | `E-PLAN-CHANGE-FILE` | [E-PLAN-CHANGE-FILE.md](E-PLAN-CHANGE-FILE.md) | planner change-file unknown package (§9.4, ADR-0028) |
+| `E-PLAN-CONFLICT` | [E-PLAN-CONFLICT.md](E-PLAN-CONFLICT.md) | planner shared-site conflicting targets |
 | `E-CFG-MAINTENANCE` | [E-CFG-MAINTENANCE.md](E-CFG-MAINTENANCE.md) | config maintenance-branch entry (§10.3, ADR-0027) |
 | `E-CFG-INIT` | [E-CFG-INIT.md](E-CFG-INIT.md) | the `halyard init` zero-config scaffold refusals (§16.1/§16.2, ADR-0029) |
 | `E-LOCK-PARSE` | [E-LOCK-PARSE.md](E-LOCK-PARSE.md) | lockfile patch seam (M3.2, §9.2 · M3.4, §9.3) |

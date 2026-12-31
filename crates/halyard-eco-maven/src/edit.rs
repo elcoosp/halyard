@@ -23,6 +23,7 @@ use halyard_core::package::{RelPath, Span};
 use halyard_core::plan::PlanPatch;
 
 use crate::gradle;
+use crate::gradle_properties;
 use crate::grammar;
 
 /// The semantic patch: validate every patch span against the pom's
@@ -259,6 +260,93 @@ fn gradle_last_literal_value(parsed: &gradle::GradleBuild) -> Option<&str> {
         gradle::VersionRhs::Literal { value, .. } => Some(value.as_str()),
         gradle::VersionRhs::NonLiteral => None,
     }
+}
+
+/// The `gradle.properties` semantic patch (the Maven/Gradle cell's
+/// recorded-open version site): the `version` property's value span is
+/// the one editable slot, the splice swaps the inner bytes in place,
+/// and a re-parse read-back confirms the row carries the target.
+pub fn edit_gradle_properties_versions(
+    file: &RelPath,
+    content: &[u8],
+    patches: &[PlanPatch],
+) -> Result<EditOutcome, EditFailure> {
+    if patches.is_empty() {
+        return Ok(EditOutcome {
+            content: content.to_vec(),
+            applied: 0,
+            skipped: 0,
+        });
+    }
+    let file_string = file.to_string();
+    let text = std::str::from_utf8(content).map_err(|_| EditFailure::Parse {
+        file: file_string.clone(),
+        message: "gradle.properties is not valid UTF-8".to_owned(),
+    })?;
+    let parsed = gradle_properties::parse_gradle_properties(text);
+    let slot = parsed.version.as_ref().map(|value| value.span);
+    for patch in patches {
+        let matches = slot.is_some_and(|span| span.start == patch.start && span.end == patch.end);
+        if !matches {
+            return Err(EditFailure::SpanMismatch {
+                file: file_string.clone(),
+                start: patch.start,
+                end: patch.end,
+            });
+        }
+    }
+    let mut out = content.to_vec();
+    let mut applied = 0usize;
+    let mut skipped = 0usize;
+    let mut ordered: Vec<&PlanPatch> = patches.iter().collect();
+    ordered.sort_by_key(|patch| patch.start);
+    for patch in ordered.into_iter().rev() {
+        let start = patch.start as usize;
+        let end = patch.end as usize;
+        if end > out.len() || start > end {
+            return Err(EditFailure::SpanMismatch {
+                file: file_string.clone(),
+                start: patch.start,
+                end: patch.end,
+            });
+        }
+        let carried = out
+            .get(start..end)
+            .is_some_and(|current| current == patch.text.as_bytes());
+        if carried {
+            skipped += 1;
+            continue;
+        }
+        out.splice(start..end, patch.text.as_bytes().iter().copied());
+        applied += 1;
+    }
+    let bumped = std::str::from_utf8(&out).map_err(|_| EditFailure::Parse {
+        file: file_string.clone(),
+        message: "the patched gradle.properties is not valid UTF-8".to_owned(),
+    })?;
+    let reparsed = gradle_properties::parse_gradle_properties(bumped);
+    for patch in patches {
+        let carries = reparsed
+            .version
+            .as_ref()
+            .is_some_and(|value| value.value == patch.text);
+        if !carries {
+            return Err(EditFailure::Parse {
+                file: file_string.clone(),
+                message: format!(
+                    "read-back verify: gradle.properties carries {:?} after the patch, \
+                     expected {:?} — nothing was mutated",
+                    reparsed.version.as_ref().map(|value| value.value.as_str()),
+                    patch.text
+                ),
+            });
+        }
+    }
+    Ok(EditOutcome {
+        content: out,
+        applied,
+        skipped,
+    })
 }
 
 #[cfg(test)]

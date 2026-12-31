@@ -264,3 +264,129 @@ fn an_unclosed_literal_fails_closed_with_the_gradle_format() {
     };
     assert_eq!(format, ManifestFormat::GradleBuild);
 }
+
+/// A build file with no `version = …` assignment inherits the `version`
+/// project property from the nearest `gradle.properties` (the Gradle
+/// project property mapped onto the Project's own `version`); the props
+/// file carries the edit site.
+#[test]
+fn a_build_file_inherits_the_gradle_properties_version() {
+    let mut ctx = DiscoverCtx::new();
+    assert!(ctx.insert_file(
+        "gradle.properties",
+        b"# the project\nversion=3.2.1\norg.gradle.jvmargs=-Xmx1g\n".to_vec()
+    ));
+    assert!(ctx.insert_file("build.gradle", b"plugins {\n    id 'java'\n}\n".to_vec()));
+    let rows = MavenAdapter::new().discover(&ctx).expect("discovery");
+    assert_eq!(rows.len(), 1);
+    let row = rows.first().expect("the row");
+    assert_eq!(
+        row.version
+            .as_ref()
+            .map(std::string::ToString::to_string)
+            .as_deref(),
+        Some("3.2.1")
+    );
+    let site = row.version_site.as_ref().expect("props site");
+    assert_eq!(site.file.as_str(), "gradle.properties");
+    let span = site.spans.first().copied().expect("one span");
+    let value = &ctx
+        .file("gradle.properties")
+        .expect("bytes")
+        .get(span.start as usize..span.end as usize)
+        .expect("span in bounds");
+    assert_eq!(value, b"3.2.1");
+}
+
+/// The nearest `gradle.properties` wins and an explicit build-file
+/// literal still takes precedence over the inherited property.
+#[test]
+fn the_build_file_assignment_overrides_the_properties_version() {
+    let mut ctx = DiscoverCtx::new();
+    assert!(ctx.insert_file("gradle.properties", b"version=1.0.0\n".to_vec()));
+    assert!(ctx.insert_file("sub/gradle.properties", b"version=2.0.0\n".to_vec()));
+    assert!(ctx.insert_file(
+        "sub/build.gradle",
+        b"plugins {\n    id 'java'\n}\n".to_vec()
+    ));
+    assert!(ctx.insert_file("other/build.gradle", b"version = '9.9.9'\n".to_vec()));
+    let rows = MavenAdapter::new().discover(&ctx).expect("discovery");
+    let sub = rows
+        .iter()
+        .find(|row| row.manifest == "sub/build.gradle")
+        .expect("sub row");
+    assert_eq!(
+        sub.version.as_ref().map(std::string::ToString::to_string),
+        Some("2.0.0".to_owned()),
+        "the nearest props file wins"
+    );
+    assert_eq!(
+        sub.version_site
+            .as_ref()
+            .map(|site| site.file.as_str().to_owned()),
+        Some("sub/gradle.properties".to_owned())
+    );
+    let other = rows
+        .iter()
+        .find(|row| row.manifest == "other/build.gradle")
+        .expect("other row");
+    assert_eq!(
+        other.version.as_ref().map(std::string::ToString::to_string),
+        Some("9.9.9".to_owned()),
+        "the build file's own assignment wins over the inherited property"
+    );
+    assert_eq!(
+        other
+            .version_site
+            .as_ref()
+            .map(|s| s.file.as_str().to_owned()),
+        Some("other/build.gradle".to_owned())
+    );
+}
+
+/// A non-semver `gradle.properties` `version` is warned, not planned.
+#[test]
+fn a_non_canonical_gradle_properties_version_is_warned() {
+    let mut ctx = DiscoverCtx::new();
+    assert!(ctx.insert_file("gradle.properties", b"version=1.2\n".to_vec()));
+    assert!(ctx.insert_file("build.gradle", b"plugins {\n    id 'java'\n}\n".to_vec()));
+    let rows = MavenAdapter::new().discover(&ctx).expect("discovery");
+    let row = rows.first().expect("the row");
+    assert!(row.version.is_none());
+    assert!(
+        row.warnings
+            .iter()
+            .any(|w| w.code == "non-canonical-version" && w.message.contains("gradle.properties")),
+        "warned: {:?}",
+        row.warnings
+    );
+}
+
+/// A nested `gradle.properties` without a `version` row does not mask
+/// an ancestor's row (the property lookup walks to the nearest file
+/// that defines it).
+#[test]
+fn a_versionless_nested_gradle_properties_does_not_mask_the_ancestor() {
+    let mut ctx = DiscoverCtx::new();
+    assert!(ctx.insert_file("gradle.properties", b"version=2.0.0\n".to_vec()));
+    assert!(ctx.insert_file(
+        "sub/gradle.properties",
+        b"org.gradle.caching=true\n".to_vec()
+    ));
+    assert!(ctx.insert_file(
+        "sub/build.gradle",
+        b"plugins {\n    id 'java'\n}\n".to_vec()
+    ));
+    let rows = MavenAdapter::new().discover(&ctx).expect("discovery");
+    let row = rows.first().expect("the row");
+    assert_eq!(
+        row.version.as_ref().map(std::string::ToString::to_string),
+        Some("2.0.0".to_owned())
+    );
+    assert_eq!(
+        row.version_site
+            .as_ref()
+            .map(|site| site.file.as_str().to_owned()),
+        Some("gradle.properties".to_owned())
+    );
+}
