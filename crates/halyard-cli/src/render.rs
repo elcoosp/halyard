@@ -1294,12 +1294,26 @@ pub fn policy_report_gha(report: &halyard_core::policy::PolicyReport) -> String 
         let _ = writeln!(
             out,
             "\n::error title=policy gate {}::{kind} gate failed: {detail}",
-            gate.id,
+            gha_property(&gate.id),
             kind = gate.kind,
-            detail = gate.detail
+            detail = gha_message(&gate.detail)
         );
     }
     out
+}
+
+/// Escapes one GitHub Actions workflow-command property value (`%`,
+/// `:`, `,` and the line breaks the grammar cannot carry).
+fn gha_property(text: &str) -> String {
+    gha_message(text).replace(':', "%3A").replace(',', "%2C")
+}
+
+/// Escapes one GitHub Actions workflow-command message value (`%` and
+/// the line breaks the grammar cannot carry).
+fn gha_message(text: &str) -> String {
+    text.replace('%', "%25")
+        .replace('\r', "%0D")
+        .replace('\n', "%0A")
 }
 
 /// One machine effect as a stable JSON row (the `pr --dry` document).

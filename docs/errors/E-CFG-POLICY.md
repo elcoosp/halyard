@@ -19,10 +19,12 @@ pending plan (AGENTS.md M12 step 1: release gates as code).
   UTC timestamp (`YYYY-MM-DDTHH:MM:SSZ`), has `start >= end`, or carries
   `packages`/`min`/`max` (a freeze is workspace-wide, half-open
   `[start, end)`);
-- a `min-bump` gate lacks `min` or `packages`, or carries
-  `start`/`end`/`max`;
-- a `max-bump` gate lacks `max` or `packages`, or carries
-  `start`/`end`/`min`;
+- a `min-bump` gate lacks `min` or `packages`, carries
+  `start`/`end`/`max`, or sets `min = "none"` (a floor of none gates
+  nothing);
+- a `max-bump` gate lacks `max` or `packages`, carries
+  `start`/`end`/`min`, or sets `max = "major"` (a ceiling of major can
+  never fail);
 - a `hold` gate lacks `packages`, or carries `start`/`end`/`min`/`max`;
 - any `packages` entry is an empty string.
 

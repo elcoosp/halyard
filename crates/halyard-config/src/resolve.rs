@@ -822,24 +822,7 @@ fn policy_kind_of(
                     "a freeze gate takes only `start`/`end` (no `packages`/`min`/`max`)",
                 ));
             }
-            let parse = |field: &str, value: Option<&str>| {
-                value
-                    .and_then(halyard_core::policy::parse_rfc3339_utc)
-                    .ok_or_else(|| {
-                        policy_fail(
-                            label,
-                            &format!(
-                                "`{field}` must be an RFC 3339 UTC timestamp (YYYY-MM-DDTHH:MM:SSZ)"
-                            ),
-                        )
-                    })
-            };
-            let start = parse("start", entry.start.as_deref())?;
-            let end = parse("end", entry.end.as_deref())?;
-            if start >= end {
-                return Err(policy_fail(label, "`start` must be before `end`"));
-            }
-            Ok(GateKind::Freeze { start, end })
+            freeze_kind_of(entry, label)
         }
         PolicyKindCfg::MinBump => {
             if timed || entry.max.is_some() {
@@ -854,6 +837,12 @@ fn policy_kind_of(
             let Some(min) = entry.min else {
                 return Err(policy_fail(label, "`min` is required for min-bump"));
             };
+            if min == BumpLevel::None {
+                return Err(policy_fail(
+                    label,
+                    "`min = \"none\"` gates nothing — a min-bump floor names patch, minor or major",
+                ));
+            }
             Ok(GateKind::MinBump {
                 packages,
                 min: bump_of(min),
@@ -872,6 +861,12 @@ fn policy_kind_of(
             let Some(max) = entry.max else {
                 return Err(policy_fail(label, "`max` is required for max-bump"));
             };
+            if max == BumpLevel::Major {
+                return Err(policy_fail(
+                    label,
+                    "`max = \"major\"` can never fail — a max-bump ceiling names none, patch or minor",
+                ));
+            }
             Ok(GateKind::MaxBump {
                 packages,
                 max: bump_of(max),
@@ -887,4 +882,28 @@ fn policy_kind_of(
             Ok(GateKind::Hold { packages })
         }
     }
+}
+
+/// The `freeze` gate's window: both bounds strict RFC 3339 UTC and
+/// `start < end`.
+fn freeze_kind_of(
+    entry: &crate::model::PolicyCfg,
+    label: &str,
+) -> Result<halyard_core::policy::GateKind, ConfigError> {
+    let parse = |field: &str, value: Option<&str>| {
+        value
+            .and_then(halyard_core::policy::parse_rfc3339_utc)
+            .ok_or_else(|| {
+                policy_fail(
+                    label,
+                    &format!("`{field}` must be an RFC 3339 UTC timestamp (YYYY-MM-DDTHH:MM:SSZ)"),
+                )
+            })
+    };
+    let start = parse("start", entry.start.as_deref())?;
+    let end = parse("end", entry.end.as_deref())?;
+    if start >= end {
+        return Err(policy_fail(label, "`start` must be before `end`"));
+    }
+    Ok(halyard_core::policy::GateKind::Freeze { start, end })
 }

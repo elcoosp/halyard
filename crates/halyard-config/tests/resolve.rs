@@ -1248,3 +1248,45 @@ packages = ["b"]
     );
     Ok(())
 }
+
+#[test]
+fn a_min_bump_floor_of_none_refuses() {
+    let src = r#"
+[[policy]]
+id = "core-floor"
+kind = "min-bump"
+packages = ["core-*"]
+min = "none"
+"#;
+    let error = resolve(&[
+        Layer::Defaults,
+        Layer::File(policy_config(src).expect("parses")),
+    ])
+    .expect_err("a floor of none gates nothing");
+    assert_eq!(error.code(), "E-CFG-POLICY");
+    assert!(
+        error.to_string().contains("gates nothing"),
+        "the reason names the vacuity: {error}"
+    );
+}
+
+#[test]
+fn a_max_bump_ceiling_of_major_refuses() {
+    let src = r#"
+[[policy]]
+id = "sdk-ceiling"
+kind = "max-bump"
+packages = ["sdk"]
+max = "major"
+"#;
+    let error = resolve(&[
+        Layer::Defaults,
+        Layer::File(policy_config(src).expect("parses")),
+    ])
+    .expect_err("a ceiling of major can never fail");
+    assert_eq!(error.code(), "E-CFG-POLICY");
+    assert!(
+        error.to_string().contains("can never fail"),
+        "the reason names the vacuity: {error}"
+    );
+}

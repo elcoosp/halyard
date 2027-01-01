@@ -40,8 +40,13 @@ timestamp) rather than side effects.
     pending release.
 - **Fail-closed selectors**: a `packages` pattern that matches no
   workspace package fails its gate (a typo'd glob must not silently
-  gate nothing); a gate whose `kind` fields are inconsistent refuses at
-  config resolve, not at evaluation.
+  gate nothing); the selector matcher is whole-name globbing
+  (`halyard_core::glob::matches_name`), so `*` also selects a scoped
+  npm name like `@scope/name`; a gate whose `kind` fields are
+  inconsistent — or vacuous (`min = "none"`, `max = "major"`, an empty
+  `packages` list, an inverted freeze window) — refuses at config
+  resolve, and an evaluation of a hand-built malformed gate fails
+  closed.
 - **`halyard check --gates`** is the CLI surface: it prints the report
   in all three formats (`halyard-policy/v1` JSON, human table, GHA
   summary with an `::error` annotation per failed gate) and exits 1

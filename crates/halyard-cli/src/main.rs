@@ -297,7 +297,10 @@ enum Command {
         /// freeze windows, min-bump, max-bump and hold gates, each with
         /// its pass/fail verdict. Exits 1 when any gate fails, 0 when
         /// they all pass; the report always prints first.
-        #[arg(long, conflicts_with_all = ["commits", "pr_title", "comment"])]
+        #[arg(
+            long,
+            conflicts_with_all = ["commits", "pr_title", "comment", "exit_code"]
+        )]
         gates: bool,
     },
     /// The affected-package selector (§16.3, M10 step 1, ADR-0032): the

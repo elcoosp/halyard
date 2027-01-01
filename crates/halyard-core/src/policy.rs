@@ -121,6 +121,11 @@ pub struct PolicyReport {
 /// Evaluates `gates` over the plan's `releases`, the workspace's
 /// `workspace_packages` (for fail-closed selector validation) at
 /// `now_unix`.
+///
+/// The config layer (`halyard-config`) is what keeps a gate
+/// well-formed (`start < end`, non-empty selectors, non-vacuous bump
+/// bounds); a hand-built gate that breaks those invariants fails
+/// closed here rather than passing vacuously.
 #[must_use]
 pub fn evaluate(
     gates: &[PolicyGate],
@@ -167,11 +172,19 @@ fn freeze_verdict(
     releases: &[PlanRelease],
     now_unix: u64,
 ) -> (bool, Vec<String>, String) {
+    if start >= end {
+        return (
+            false,
+            Vec::new(),
+            "the freeze window is empty or inverted (`start` must be before `end`)".to_owned(),
+        );
+    }
     if releases.is_empty() {
         return (true, Vec::new(), "no pending release to freeze".to_owned());
     }
     if now_unix >= start && now_unix < end {
-        let subjects: Vec<String> = releases.iter().map(|r| r.package.clone()).collect();
+        let mut subjects: Vec<String> = releases.iter().map(|r| r.package.clone()).collect();
+        subjects.sort_unstable();
         return (
             false,
             subjects,
@@ -202,10 +215,17 @@ fn selection_verdict(
     let Some(patterns) = gate.kind.packages() else {
         return (true, Vec::new(), "no condition".to_owned());
     };
+    if patterns.is_empty() {
+        return (
+            false,
+            Vec::new(),
+            "the gate selects no package (an empty `packages` list can never pass)".to_owned(),
+        );
+    }
     if let Some(unmatched) = patterns.iter().find(|pattern| {
         !workspace_packages
             .iter()
-            .any(|name| crate::glob::matches(pattern, name))
+            .any(|name| crate::glob::matches_name(pattern, name))
     }) {
         return (
             false,
@@ -218,7 +238,7 @@ fn selection_verdict(
         .filter(|release| {
             patterns
                 .iter()
-                .any(|pattern| crate::glob::matches(pattern, &release.package))
+                .any(|pattern| crate::glob::matches_name(pattern, &release.package))
         })
         .collect();
     match &gate.kind {
@@ -228,10 +248,11 @@ fn selection_verdict(
             if selected.is_empty() {
                 return (true, Vec::new(), "no held package is releasing".to_owned());
             }
-            let subjects: Vec<String> = selected
+            let mut subjects: Vec<String> = selected
                 .iter()
                 .map(|release| release.package.clone())
                 .collect();
+            subjects.sort_unstable();
             let detail = format!(
                 "{} held package(s) pending release: {}",
                 selected.len(),
@@ -285,10 +306,11 @@ fn bump_verdict(
         };
         return (true, Vec::new(), detail);
     }
-    let subjects: Vec<String> = offending
+    let mut subjects: Vec<String> = offending
         .iter()
         .map(|release| release.package.clone())
         .collect();
+    subjects.sort_unstable();
     let detail = format!(
         "{} release(s) {word} {}: {}",
         offending.len(),
@@ -444,6 +466,8 @@ mod tests {
             "2027-01-01 00:00:00Z",
             "2027-13-01T00:00:00Z",
             "2027-02-29T00:00:00Z",
+            "2027-04-31T00:00:00Z",
+            "2100-02-29T00:00:00Z",
             "2027-01-01T24:00:00Z",
             "2027-01-01T00:00:00+00:00",
             "not a date",
@@ -613,5 +637,63 @@ mod tests {
         let report = evaluate(&[], &["core"], &[], 0);
         assert!(report.passed);
         assert_eq!(report.gates.len(), 0);
+    }
+
+    #[test]
+    fn a_star_selector_matches_scoped_names() {
+        let gate = PolicyGate {
+            id: "no-hold".to_owned(),
+            kind: GateKind::Hold {
+                packages: vec!["*".to_owned()],
+            },
+        };
+        let release = PlanRelease {
+            package: "@scope/alpha".to_owned(),
+            ecosystem: "npm".to_owned(),
+            from: "0.1.0".to_owned(),
+            to: "0.1.1".to_owned(),
+            bump: Bump::Patch,
+            tag: "@scope/alpha@0.1.1".to_owned(),
+            reasons: Vec::new(),
+            changelog: None,
+            publish: None,
+        };
+        let report = evaluate(&[gate], &["@scope/alpha"], &[release], 0);
+        assert!(
+            !report.passed,
+            "`*` selects a scoped npm name (a name is not a path): {report:?}"
+        );
+    }
+
+    #[test]
+    fn a_malformed_gate_fails_closed() {
+        let inverted = PolicyGate {
+            id: "inverted".to_owned(),
+            kind: GateKind::Freeze {
+                start: 200,
+                end: 100,
+            },
+        };
+        let release = PlanRelease {
+            package: "core".to_owned(),
+            ecosystem: "cargo".to_owned(),
+            from: "0.1.0".to_owned(),
+            to: "0.2.0".to_owned(),
+            bump: Bump::Minor,
+            tag: "core-v0.2.0".to_owned(),
+            reasons: Vec::new(),
+            changelog: None,
+            publish: None,
+        };
+        let report = evaluate(&[inverted], &["core"], std::slice::from_ref(&release), 150);
+        assert!(!report.passed, "an inverted freeze window fails closed");
+        let empty_hold = PolicyGate {
+            id: "empty".to_owned(),
+            kind: GateKind::Hold {
+                packages: Vec::new(),
+            },
+        };
+        let report = evaluate(&[empty_hold], &["core"], &[release], 0);
+        assert!(!report.passed, "a selector-less hold gate fails closed");
     }
 }

@@ -34,6 +34,16 @@ pub fn matches(pattern: &str, path: &str) -> bool {
     match_segments(&pattern_parts, &path_parts)
 }
 
+/// Whole-name glob matching (`fnmatch` without `FNM_PATHNAME`: `*`
+/// crosses `/`, so `*` matches a scoped name like `@scope/name`).
+/// This is the policy selector matcher: a package name is one name, not
+/// a path.
+pub fn matches_name(pattern: &str, name: &str) -> bool {
+    let pat: Vec<char> = pattern.chars().collect();
+    let name: Vec<char> = name.chars().collect();
+    seg_match(&pat, &name)
+}
+
 /// Glob matcher over one path segment (`fnmatch` semantics, UTF-8
 /// aware) — the private leaf under [`matches`]; the segment matcher the
 /// backtracking walker ([`match_segments`]) recurses through.

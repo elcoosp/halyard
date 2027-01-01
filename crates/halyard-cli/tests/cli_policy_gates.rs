@@ -217,3 +217,65 @@ fn no_configured_gates_is_a_refusal_not_a_pass() -> Result<(), BoxError> {
     );
     Ok(())
 }
+
+#[test]
+fn a_star_selector_holds_a_scoped_npm_package() -> Result<(), BoxError> {
+    let dir = fixture_dir("scoped-star")?;
+    let mut fx = GitFixture::init_in(&dir)?;
+    fx.write(
+        "halyard.toml",
+        "[[policy]]\nid = \"freeze-everything\"\nkind = \"hold\"\npackages = [\"*\"]\n",
+    )?;
+    fx.commit_with(&CommitSpec::files(
+        vec![
+            (
+                "package.json".to_owned(),
+                "{ \"name\": \"root\", \"private\": true, \"workspaces\": [\"pkgs/*\"] }\n"
+                    .to_owned(),
+            ),
+            (
+                "pkgs/alpha/package.json".to_owned(),
+                "{ \"name\": \"@scope/alpha\", \"version\": \"1.0.0\" }\n".to_owned(),
+            ),
+            (
+                "pkgs/alpha/index.js".to_owned(),
+                "export const a = 1;\n".to_owned(),
+            ),
+        ],
+        "chore: scaffold the scoped package",
+    ))?;
+    fx.tag_annotated("v1.0.0", "release")?;
+    fx.commit_with(&CommitSpec::files(
+        vec![(
+            "pkgs/alpha/index.js".to_owned(),
+            "export const a = 2;\n".to_owned(),
+        )],
+        "feat: grow the scoped package",
+    ))?;
+    let (code, text) = halyard(fx.root(), &["check", "--gates", "--format", "json"])?;
+    assert_eq!(
+        code, 1,
+        "`*` matches a scoped npm name, so the hold gate blocks it: {text}"
+    );
+    assert!(
+        text.contains("@scope/alpha"),
+        "the scoped package is the subject: {text}"
+    );
+    Ok(())
+}
+
+#[test]
+fn gates_conflict_with_exit_code() -> Result<(), BoxError> {
+    let mut fx = build_workspace(
+        "gates-exit-code",
+        "[[policy]]\nid = \"pinned\"\nkind = \"hold\"\npackages = [\"solo\"]\n",
+    )?;
+    pending_feat(&mut fx)?;
+    let (code, text) = halyard(fx.root(), &["check", "--gates", "--exit-code"])?;
+    assert_ne!(code, 0, "the conflicting flags are refused: {text}");
+    assert!(
+        text.contains("--exit-code") && text.contains("--gates"),
+        "the clap conflict names both flags: {text}"
+    );
+    Ok(())
+}
