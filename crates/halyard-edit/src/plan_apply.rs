@@ -433,8 +433,14 @@ fn adapter_for<'a>(
                 })
                 .or_else(|| {
                     // M8 (ADR-0061): every gemspec file routes to the
-                    // rubygems adapter's semantic patch.
-                    file.as_str().ends_with(".gemspec").then_some("rubygems")
+                    // rubygems adapter's semantic patch; the external
+                    // version carriers (`version.rb`, `VERSION`) route
+                    // there too.
+                    let name = file.file_name();
+                    (file.as_str().ends_with(".gemspec")
+                        || name == "version.rb"
+                        || name == "VERSION")
+                        .then_some("rubygems")
                 })
                 .or_else(|| {
                     // M8 (ADR-0063): the docker adapter's suffixed

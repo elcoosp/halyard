@@ -8,8 +8,8 @@ remaining M8 cells (network-bound clone, read-only replay).
 | `brettwooldridge/HikariCP` | `2985` commits, 103 tags | Maven | 1 (`HikariCP` @ `7.1.1-SNAPSHOT`) | plans 7.2.0 (feat) |
 | `google/gson` | `2296` commits, 28 tags | Maven (multi-module) | 8 rows, all inherited `2.15.1-SNAPSHOT` | plans 2.16.0 (all `pom.xml` modules lockstep at the strongest bump; `gson-extras` keeps its own `extras/pom.xml` site at 2.15.1) |
 | `mockk/mockk` | `3281` commits, 107 tags | Gradle (Kotlin, multi-project) | all modules @ `1.14.14-SNAPSHOT` from shared `gradle.properties` | plans 1.15.0 (all modules lockstep, one `gradle.properties` patch) |
-| `rack/rack` | `3496` commits, 34 tags | RubyGems | 1 (`rack`, no canonical version) | skipped `no_version` |
-| `sinatra/sinatra` | `4700` commits, 88 tags | RubyGems | 3 gems (`sinatra`, `sinatra-contrib`, `rack-protection`) | skipped `no_version` |
+| `rack/rack` | `3496` commits, 34 tags | RubyGems | 1 (`rack` @ `3.2.0` via `Rack::VERSION`) | plans 3.2.1 (`lib/rack/version.rb` patch) |
+| `sinatra/sinatra` | `4700` commits, 88 tags | RubyGems | 3 gems (`sinatra` @ `4.2.2` via `VERSION`, `sinatra-contrib` via `Sinatra::Contrib::VERSION`, `rack-protection` via `Rack::Protection::VERSION`) | all plan 4.2.3 |
 
 ## What broke on the real manifests
 
@@ -41,11 +41,17 @@ remaining M8 cells (network-bound clone, read-only replay).
    `-SNAPSHOT` version parses as semver prerelease and plans a release
    (HikariCP `7.1.1-SNAPSHOT` → `7.2.0`). Recorded as a strategy
    question: Maven's `SNAPSHOT` is a build qualifier, not a release tag.
-5. **RubyGems dynamic versions (rack, sinatra) — expected subset.** Rack's
+5. **RubyGems dynamic versions (rack, sinatra) — fixed.** Rack's
    gemspec assigns `Rack::VERSION` from `lib/rack/version.rb`; Sinatra
-   reads a `VERSION` file. Both are non-literal rows (warned
-   `non-canonical-version`, unpublishable). Reading a `lib/<gem>/version.rb`
-   constant is the recorded-open follow-up.
+   reads a `VERSION` file through a local variable, and
+   `sinatra-contrib` aliases `Sinatra::Contrib::VERSION`. The adapter now
+   resolves a non-literal version expression through the gem's own
+   files: a constant path through a `version.rb` under the gem root
+   (nested `module` nesting builds the qualified name; the literal's
+   span in `version.rb` is the edit site), and a local variable through
+   the gem-root `VERSION` file (its trimmed content is the edit site).
+   All three gems plan 4.2.3 and apply rewrites `version.rb`/`VERSION`.
+   Anything else stays `non-canonical-version`, unpublishable.
 6. **Maven `<profiles>` (gson, HikariCP) — expected subset.** Profile
    blocks are warned `ignored-section` (evaluation semantics).
 7. **Maven parent-version tag templates.** These repos tag as

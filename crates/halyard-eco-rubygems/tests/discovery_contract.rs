@@ -548,3 +548,222 @@ fn a_complex_inline_version_argument_is_a_positional_non_literal() {
             .any(|w| w.code == "non-canonical-version")
     );
 }
+
+/// A constant version reference (`s.version = Rack::VERSION`) resolves
+/// through the gem's `version.rb` literal; the edit site is that
+/// literal's span in `version.rb`, not the gemspec.
+#[test]
+fn a_constant_version_reference_resolves_through_version_rb() {
+    let ctx = ctx_with(&[
+        (
+            "rack.gemspec",
+            "require_relative 'lib/rack/version'\nGem::Specification.new do |s|\n  s.name = \"rack\"\n  s.version = Rack::VERSION\nend\n",
+        ),
+        (
+            "lib/rack/version.rb",
+            "module Rack\n  VERSION = \"3.2.0\"\n\n  RELEASE = VERSION\nend\n",
+        ),
+    ]);
+    let rows = RubyGemsAdapter::new().discover(&ctx).expect("discovery");
+    let row = rows.first().expect("the row");
+    assert_eq!(
+        row.version.as_ref().expect("canonical version").to_string(),
+        "3.2.0"
+    );
+    let site = row.version_site.as_ref().expect("the version site");
+    assert_eq!(site.file.as_str(), "lib/rack/version.rb");
+    let span = site.spans.first().copied().expect("one span");
+    let text = "module Rack\n  VERSION = \"3.2.0\"\n\n  RELEASE = VERSION\nend\n";
+    assert_eq!(
+        text.get(span.start as usize..span.end as usize),
+        Some("3.2.0")
+    );
+    assert!(row.warnings.is_empty(), "no warning: {:?}", row.warnings);
+}
+
+/// A local alias of a constant (`version = Sinatra::Contrib::VERSION`)
+/// resolves through the nested module's `version.rb`.
+#[test]
+fn a_local_alias_of_a_constant_resolves() {
+    let ctx = ctx_with(&[
+        (
+            "sinatra-contrib/sinatra-contrib.gemspec",
+            "version = Sinatra::Contrib::VERSION\nGem::Specification.new do |s|\n  s.name = 'sinatra-contrib'\n  s.version = version\nend\n",
+        ),
+        (
+            "sinatra-contrib/lib/sinatra/contrib/version.rb",
+            "module Sinatra\n  module Contrib\n    VERSION = '4.2.2'\n  end\nend\n",
+        ),
+    ]);
+    let rows = RubyGemsAdapter::new().discover(&ctx).expect("discovery");
+    let row = rows.first().expect("the row");
+    assert_eq!(
+        row.version.as_ref().expect("canonical version").to_string(),
+        "4.2.2"
+    );
+    assert_eq!(
+        row.version_site.as_ref().map(|site| site.file.as_str()),
+        Some("sinatra-contrib/lib/sinatra/contrib/version.rb")
+    );
+}
+
+/// A version read from a gem-root `VERSION` file
+/// (`File.read(File.expand_path('VERSION', __dir__)).strip`) resolves
+/// through the positional constructor argument; the edit site is the
+/// file's trimmed content.
+#[test]
+fn a_version_file_reference_resolves_through_the_version_file() {
+    let ctx = ctx_with(&[
+        (
+            "sinatra.gemspec",
+            "version = File.read(File.expand_path('VERSION', __dir__)).strip\nGem::Specification.new 'sinatra', version do |s|\n  s.name = 'sinatra'\nend\n",
+        ),
+        ("VERSION", "4.2.2\n"),
+    ]);
+    let rows = RubyGemsAdapter::new().discover(&ctx).expect("discovery");
+    let row = rows.first().expect("the row");
+    assert_eq!(
+        row.version.as_ref().expect("canonical version").to_string(),
+        "4.2.2"
+    );
+    let site = row.version_site.as_ref().expect("the version site");
+    assert_eq!(site.file.as_str(), "VERSION");
+    let span = site.spans.first().copied().expect("one span");
+    assert_eq!(
+        "4.2.2\n".get(span.start as usize..span.end as usize),
+        Some("4.2.2")
+    );
+}
+
+/// A dynamic expression the resolver cannot prove stays non-canonical.
+#[test]
+fn an_unresolvable_dynamic_version_stays_non_canonical() {
+    let ctx = ctx_with(&[(
+        "app.gemspec",
+        "Gem::Specification.new do |s|\n  s.name = 'app'\n  s.version = Some::Other::CONSTANT\nend\n",
+    )]);
+    let rows = RubyGemsAdapter::new().discover(&ctx).expect("discovery");
+    let row = rows.first().expect("the row");
+    assert!(row.version.is_none());
+    assert!(
+        row.warnings
+            .iter()
+            .any(|warning| warning.code == "non-canonical-version"),
+        "the unresolved expression warns: {:?}",
+        row.warnings
+    );
+}
+
+/// A `class` wrapper contributes to the qualified constant path, and a
+/// `def`/`if` `end` never pops a module.
+#[test]
+fn a_class_wrapped_constant_resolves() {
+    let ctx = ctx_with(&[
+        (
+            "redis.gemspec",
+            "require_relative 'lib/redis/version'\nGem::Specification.new do |s|\n  s.name = 'redis'\n  s.version = Redis::VERSION\nend\n",
+        ),
+        (
+            "lib/redis/version.rb",
+            "class Redis\n  def self.patch\n    'x'\n  end\n  VERSION = '6.1.1'\nend\n",
+        ),
+    ]);
+    let rows = RubyGemsAdapter::new().discover(&ctx).expect("discovery");
+    let row = rows.first().expect("the row");
+    assert_eq!(
+        row.version.as_ref().expect("canonical version").to_string(),
+        "6.1.1"
+    );
+}
+
+/// The constant is resolved through the gemspec's own
+/// `require_relative` file, never an arbitrary `version.rb` that sorts
+/// first under the gem root.
+#[test]
+fn a_decoy_version_rb_never_wins_over_require_relative() {
+    let ctx = ctx_with(&[
+        (
+            "rack.gemspec",
+            "require_relative 'lib/rack/version'\nGem::Specification.new do |s|\n  s.name = 'rack'\n  s.version = Rack::VERSION\nend\n",
+        ),
+        (
+            "aaa/rack/version.rb",
+            "module Rack\n  VERSION = '1.0.0'\nend\n",
+        ),
+        (
+            "lib/rack/version.rb",
+            "module Rack\n  VERSION = '3.2.0'\nend\n",
+        ),
+    ]);
+    let rows = RubyGemsAdapter::new().discover(&ctx).expect("discovery");
+    let row = rows.first().expect("the row");
+    assert_eq!(
+        row.version.as_ref().expect("canonical version").to_string(),
+        "3.2.0"
+    );
+    assert_eq!(
+        row.version_site.as_ref().map(|site| site.file.as_str()),
+        Some("lib/rack/version.rb")
+    );
+}
+
+/// A bare positional identifier with no `File.read(...'VERSION'...)`
+/// binding never reads the `VERSION` file.
+#[test]
+fn an_unbound_positional_identifier_never_reads_the_version_file() {
+    let ctx = ctx_with(&[
+        (
+            "g.gemspec",
+            "version = '1.2.3'\nGem::Specification.new 'g', version do |s|\n  s.name = 'g'\nend\n",
+        ),
+        ("VERSION", "9.9.9\n"),
+    ]);
+    let rows = RubyGemsAdapter::new().discover(&ctx).expect("discovery");
+    let row = rows.first().expect("the row");
+    assert!(row.version.is_none(), "the VERSION file is never guessed");
+}
+
+/// A `.version =` decoy inside a heredoc body is skipped: the real row
+/// resolves.
+#[test]
+fn a_heredoc_decoy_version_line_is_skipped() {
+    let ctx = ctx_with(&[
+        (
+            "g.gemspec",
+            "Gem::Specification.new do |s|\n  s.name = 'g'\n  s.description = <<~TXT\nfoo.version = Bar::VERSION\nTXT\n  s.version = G::VERSION\nend\n",
+        ),
+        (
+            "lib/bar/version.rb",
+            "module Bar\n  VERSION = '9.9.9'\nend\n",
+        ),
+        ("lib/g/version.rb", "module G\n  VERSION = '1.2.3'\nend\n"),
+    ]);
+    let rows = RubyGemsAdapter::new().discover(&ctx).expect("discovery");
+    let row = rows.first().expect("the row");
+    assert_eq!(
+        row.version.as_ref().expect("canonical version").to_string(),
+        "1.2.3"
+    );
+}
+
+/// A trailing comment after the literal is fine in both discovery and
+/// the edit slot (the comment is stripped before the literal is read).
+#[test]
+fn a_trailing_comment_after_the_version_literal_is_accepted() {
+    let ctx = ctx_with(&[
+        (
+            "g.gemspec",
+            "require_relative 'lib/g/version'\nGem::Specification.new do |s|\n  s.name = 'g'\n  s.version = G::VERSION\nend\n",
+        ),
+        (
+            "lib/g/version.rb",
+            "module G\n  VERSION = '1.2.3' # x-release-please-version\nend\n",
+        ),
+    ]);
+    let rows = RubyGemsAdapter::new().discover(&ctx).expect("discovery");
+    let row = rows.first().expect("the row");
+    assert_eq!(
+        row.version.as_ref().expect("canonical version").to_string(),
+        "1.2.3"
+    );
+}

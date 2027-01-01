@@ -1626,7 +1626,15 @@ property defined in the same `Directory.Packages.props` (the property
 value's span is the edit site; chained, conditioned or imported
 expressions stay raw and warn `unevaluated-property`), and a
 conditioned `<ItemGroup>` is detected from the group's own open tag
-rather than from the text of earlier rows.
+rather than from the text of earlier rows. The RubyGems adapter
+resolves a dynamic gemspec version expression through the gem's own
+files: a constant path (`Rack::VERSION`, `Sinatra::Contrib::VERSION`)
+through a `version.rb` under the gem root (nested `module` nesting
+builds the qualified name; the literal span in `version.rb` is the edit
+site) and a local variable bound to a `File.read(...'VERSION'...)` call
+through the gem-root `VERSION` file (its trimmed content is the edit
+site); the apply shell routes `version.rb` and `VERSION` to the
+rubygems patch, and the discovery walk collects both files.
 )*
 
 ### YEAR 3 — Moat & platform

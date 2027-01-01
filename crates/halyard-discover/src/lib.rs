@@ -493,8 +493,14 @@ pub fn collect_ctx(
             || lower.ends_with(".vbproj")
             || lower.ends_with(".fsproj")
             // M8 (ADR-0061): the rubygems adapter owns the `.gemspec`
-            // grammar — every gemspec file joins the walk.
+            // grammar — every gemspec file joins the walk, and so do the
+            // external version carriers its dynamic-version resolution
+            // reads (`lib/.../version.rb`, the gem-root `VERSION`).
             || rel.ends_with(".gemspec")
+            || rel == "version.rb"
+            || rel.ends_with("/version.rb")
+            || rel == "VERSION"
+            || rel.ends_with("/VERSION")
             // M8 (ADR-0063): the docker adapter owns the Docker
             // manifest grammar — the documented default build input and
             // its suffixed variants (`Dockerfile.<suffix>`,
