@@ -33,6 +33,7 @@ pub mod fetch;
 pub mod merge;
 pub mod push;
 pub mod refs;
+pub mod sparse;
 pub mod tag;
 pub mod tag_target;
 pub mod tree_diff;

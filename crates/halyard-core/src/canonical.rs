@@ -19,14 +19,31 @@ use crate::plan::Plan;
 /// grammar). Arrays keep their order; object keys are sorted; nested values
 /// recurse.
 pub fn canonical_json(value: &Value) -> String {
+    let mut out = String::new();
+    write_canonical(value, &mut out);
+    out
+}
+
+/// Appends the canonical JSON of `value` to `out` — one buffer, no
+/// per-node `String` intermediate (a 10k-package plan's skipped list is
+/// 10k nested objects; M10 scale).
+fn write_canonical(value: &Value, out: &mut String) {
     match value {
-        Value::Null => "null".to_owned(),
-        Value::Bool(b) => b.to_string(),
-        Value::Number(n) => n.to_string(),
-        Value::String(s) => escape_string(s),
+        Value::Null => out.push_str("null"),
+        Value::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
+        Value::Number(n) => {
+            let _ = write!(out, "{n}");
+        }
+        Value::String(s) => write_escaped(s, out),
         Value::Array(items) => {
-            let parts: Vec<String> = items.iter().map(canonical_json).collect();
-            format!("[{}]", parts.join(","))
+            out.push('[');
+            for (i, item) in items.iter().enumerate() {
+                if i > 0 {
+                    out.push(',');
+                }
+                write_canonical(item, out);
+            }
+            out.push(']');
         }
         Value::Object(map) => {
             // `serde_json` maps are `BTreeMap` unless `preserve_order` is
@@ -34,23 +51,27 @@ pub fn canonical_json(value: &Value) -> String {
             // output canonical regardless of that feature flag.
             let mut keys: Vec<&str> = map.keys().map(String::as_str).collect();
             keys.sort_unstable();
-            let parts: Vec<String> = keys
-                .iter()
-                .filter_map(|k| {
-                    map.get(*k)
-                        .map(|v| format!("{}:{}", escape_string(k), canonical_json(v)))
-                })
-                .collect();
-            format!("{{{}}}", parts.join(","))
+            out.push('{');
+            for (i, k) in keys.iter().enumerate() {
+                let Some(v) = map.get(*k) else {
+                    continue;
+                };
+                if i > 0 {
+                    out.push(',');
+                }
+                write_escaped(k, out);
+                out.push(':');
+                write_canonical(v, out);
+            }
+            out.push('}');
         }
     }
 }
 
-/// Escapes a JSON string per RFC 8785: the short escape forms for `\b`,
-/// `\f`, `\n`, `\r`, `\t`, `\uXXXX` (lowercase hex) for other control
-/// characters, and literal UTF-8 for everything else.
-fn escape_string(s: &str) -> String {
-    let mut out = String::with_capacity(s.len() + 2);
+/// Appends the quoted, RFC 8785-escaped form of `s` to `out` (the short
+/// escape forms for `\b`, `\f`, `\n`, `\r`, `\t`, `\uXXXX` lowercase hex
+/// for other control characters, and literal UTF-8 for everything else).
+fn write_escaped(s: &str, out: &mut String) {
     out.push('"');
     for ch in s.chars() {
         match ch {
@@ -68,7 +89,6 @@ fn escape_string(s: &str) -> String {
         }
     }
     out.push('"');
-    out
 }
 
 /// blake3 digest of `bytes`, lowercase hex.
@@ -99,14 +119,21 @@ pub fn plan_hash(plan: &Plan) -> String {
 mod tests {
     use super::*;
 
+    /// Quoted escape form of `s` through the canonical writer.
+    fn escaped(s: &str) -> String {
+        let mut out = String::new();
+        write_escaped(s, &mut out);
+        out
+    }
+
     #[test]
     fn escape_string_handles_rfc8785_cases() {
-        assert_eq!(escape_string("a\"b"), "\"a\\\"b\"");
-        assert_eq!(escape_string("a\\b"), "\"a\\\\b\"");
-        assert_eq!(escape_string("a\u{8}b"), "\"a\\bb\"");
-        assert_eq!(escape_string("a\u{c}b"), "\"a\\fb\"");
-        assert_eq!(escape_string("a\u{1}b"), "\"a\\u0001b\"");
-        assert_eq!(escape_string("mé"), "\"mé\"");
+        assert_eq!(escaped("a\"b"), "\"a\\\"b\"");
+        assert_eq!(escaped("a\\b"), "\"a\\\\b\"");
+        assert_eq!(escaped("a\u{8}b"), "\"a\\bb\"");
+        assert_eq!(escaped("a\u{c}b"), "\"a\\fb\"");
+        assert_eq!(escaped("a\u{1}b"), "\"a\\u0001b\"");
+        assert_eq!(escaped("mé"), "\"mé\"");
     }
 
     #[test]

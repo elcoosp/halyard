@@ -11,7 +11,7 @@ The `halyard` shell's wired commands. Every effect-carrying command supports
 | `plan [--json] [--package P]` | compute and print the release plan (pure, offline) |
 | `explain <pkg>` | why this version: the reason chain, skipped commits and why |
 | `status` | table: package, version, last tag, unreleased commits, pending state |
-| `graph` | print the dependency graph (`text`, `mermaid`, `dot`, `json`) |
+| `graph` | print the dependency graph (`text`, `mermaid`, `dot`, `json`); `--compare <turbo\|nx\|bazel> --tool-graph <path>` reconciles it against the graph the tool emitted (ADR-0066) |
 | `affected [--base <ref>] [--ci SYSTEM]` | which packages must rebuild and test; `--ci` renders the selection in a CI system's own grammar |
 | `doctor` | environment diagnostics: shallow clone?, commit-graph?, tags?, token scopes?, config lint, registry reachability (`--registries`), publish-auth rows |
 

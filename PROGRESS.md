@@ -4160,3 +4160,39 @@ Status values: `not started` / `partial` / `done` / `blocked`.
   component-model host + the WIT seam + the Rust&JS conformance gate),
   (2) the corpus-lane replays when a networked lane exists, or (3) the
   M8 argv-arm triage (auth-gated, stays gated).
+
+### 2027-01-01 — M10 scale: 10k-package planning, sparse-checkout awareness, tool-graph helpers (ADR-0065/0066/0067)
+
+- **10k-package planning (ADR-0067).** A 10k-package fixture
+  (`xtask gen-repo --packages 10000 --commits 50`, 51 pending commits)
+  measured through `halyard bench`: before the fixes discover 6.67 s,
+  history 52 ms, plan 456 ms (load1 33); after, discover 1.0–1.9 s,
+  history 35 ms, plan 110 ms (load1 21–33). The profile (`sample`)
+  located three quadratic transcriptions, all replaced: the linear
+  `find_by_name` scan per row and per dependency in
+  `discover_from_ctx` (name indexes built once), the linear
+  `dirs.contains` scan per explicit Cargo member in
+  `enumerate_members` (sorted binary search), and the per-node `String`
+  allocation in `canonical_json` (single-buffer writer; byte-identical
+  hash). `collect_ctx` now reads the walk entry's file type instead of
+  re-statting each path. Loaded-host numbers are recorded with the load;
+  the ≤ 1.5 s budget remains a quiet-host claim.
+- **Sparse-checkout awareness (ADR-0065).** `halyard_git::sparse::sparse_status`
+  probes sparse mode in-process and walks HEAD for committed
+  manifest-shaped paths missing from the working tree (the shared
+  `halyard_discover::is_manifest_path` predicate). The shared pipeline
+  refuses such a slice with `E-DISC-SPARSE` (new error page + index rows)
+  naming the hidden paths and the fix; a cone covering every committed
+  manifest plans normally; `doctor` gains the `sparse-checkout` row.
+- **Tool-graph helpers (ADR-0066).** `halyard_core::tool_graph` parses
+  Turborepo (`turbo query` package graph), Nx (`nx graph --file`
+  `ProjectGraph`) and Bazel (`bazel query --output=graph` DOT) into one
+  normalized graph and reconciles it against the workspace graph
+  (Bazel at package-root granularity). `halyard graph --compare
+  <turbo|nx|bazel> --tool-graph <path>` renders matched nodes/edges,
+  `missing_in_halyard`, `missing_in_tool` and `agreement` in all three
+  formats; malformed documents refuse `E-CLI-GRAPH`. Grammar sources
+  verified in `docs/research/tool-graph-formats.md`.
+- **Tests.** 4 sparse unit + 3 CLI sparse e2e, 5 tool_graph unit + 4
+  reconcile contract tests + 4 CLI compare e2e, canonical tests kept
+  byte-identical.

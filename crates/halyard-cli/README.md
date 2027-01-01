@@ -55,6 +55,11 @@ halyard status
 # Print the dependency graph (text | mermaid | dot | json).
 halyard graph --graph-format mermaid
 
+# Reconcile halyard's graph against the one Turborepo / Nx / Bazel emits
+# (ADR-0066; `turbo query ...`, `nx graph --file=graph.json`,
+# `bazel query --output=graph` — halyard reads the file the tool wrote).
+halyard graph --compare nx --tool-graph graph.json
+
 # Environment diagnostics: shallow clone? commit-graph? tags?
 halyard doctor
 
@@ -295,7 +300,7 @@ PROPAGATE rule selects the half).
 | `plan [--json] [--package]` | available (M1.10) |
 | `explain <pkg>` | available (M1.10) |
 | `status` | available (M1.10) |
-| `graph [--graph-format]` | available (M1.10; the rendering flag is `--graph-format` — text \| mermaid \| dot \| json — while the global `--format` owns the output vocabulary; sharing one flag made every `graph` invocation panic at HEAD, fixed with this rename) |
+| `graph [--graph-format] [--compare <tool> --tool-graph <path>]` | available (M1.10; the rendering flag is `--graph-format` — text \| mermaid \| dot \| json — while the global `--format` owns the output vocabulary; sharing one flag made every `graph` invocation panic at HEAD, fixed with this rename; M10 step 3 + ADR-0066 add the tool-graph helpers: `--compare turbo\|nx\|bazel --tool-graph <path>` reconciles the graph Turborepo (`turbo query`), Nx (`nx graph --file`) or Bazel (`bazel query --output=graph`) emitted against halyard's workspace graph — matched nodes/edges, the edges only the tool has (`missing_in_halyard`), the edges only halyard has (`missing_in_tool`) and an `agreement` verdict in all three formats, exit 0 like `doctor`; `--compare`/`--tool-graph` require each other and an unreadable or malformed document refuses `E-CLI-GRAPH`) |
 | `affected [--base <ref>] [--ci SYSTEM]` | available (ADR-0032, §16.3/M10 step 1 + ADR-0034/0035/0036/0038/0039/0040/0041/0045 step 2): the CI selector — the packages a change touches, directly (pending commits since the base) and transitively (dependents closed over the workspace's reverse dependency edges, dev edges included, the nearest affected ancestor as `via`); `--base` selects against one explicit ref (branch, remote-tracking ref or tag) instead of the release bases — the PR-selection shape — and refuses an unresolvable ref fail-closed (`E-GIT-REF` naming it); offline (I5), JSON byte-stable (I3); `--ci SYSTEM` renders the selection in the CI system's own grammar (turbo \| nx \| bazel \| gha \| gitlab \| azure \| teamcity \| circleci \| buildkite \| jenkins \| bitbucket \| drone — see the adapters section below) |
 | `doctor [--registries]` | available (M1.10; M5.1 adds the opt-in `--registries` probe — crates.io + npm reachability and protocol comprehension through the `Registry` seam, network touched only by the flag, I5) |
 | `schema plan\|config` | available (M1.10) |
@@ -455,6 +460,34 @@ per-commit cache; leave `$GIT_DIR/halyard/cache/v1/` untouched),
 Failures carry the §15.4 stable codes (`E-DISC-*`, `E-GIT-*`, `E-PLAN-*`,
 `E-CLI-*`, …) and render through `miette`; every code has a page under
 [docs/errors](../../docs/errors/README.md).
+
+## The tool-graph helpers (`graph --compare`, ADR-0066)
+
+Turborepo, Nx and Bazel each compute their own dependency graph; when it
+disagrees with halyard's workspace graph, `affected --ci turbo|nx|bazel`
+selects the wrong set silently. `halyard graph --compare <tool>
+--tool-graph <path>` reads the graph the tool itself emitted —
+`turbo query "query { packageGraph { nodes { items { name } } edges {
+items { source target } } } }"` (JSON), `nx graph --file=graph.json`
+(`ProjectGraph`), or `bazel query 'kind(rule, //...)' --output=graph`
+(Graphviz DOT) — normalizes it and reconciles it against the workspace
+graph, restricted to the package keys both sides name (Turborepo/Nx by
+name, Bazel by package root: `//pkg/sub:lib` → `pkg/sub`). The report
+names every edge only the tool has (`missing_in_halyard`) and every edge
+only halyard has (`missing_in_tool`), with `agreement` true only when at
+least one node matched and both lists are empty. The formats are VERIFIED
+in `docs/research/tool-graph-formats.md`.
+
+## Sparse-checkout awareness (ADR-0065)
+
+Discovery walks the working tree; under `git sparse-checkout` a
+glob-member workspace would silently shrink. The planning commands
+(`plan`, `status`, `affected`, `graph`, `apply`, `check`, `bench`, `pr`,
+`release`) refuse a sparse cone that hides any committed manifest-shaped
+path (`E-DISC-SPARSE`, naming the paths and the `git sparse-checkout
+add <dir>` fix); a sparse cone that covers every committed manifest is a
+complete workspace and plans normally. `halyard doctor` reports the
+posture on its `sparse-checkout` row.
 
 ## The CI-selector adapters (`affected --ci`, ADR-0034 + ADR-0035 + ADR-0036 + ADR-0038 + ADR-0039 + ADR-0040 + ADR-0041 + ADR-0045)
 

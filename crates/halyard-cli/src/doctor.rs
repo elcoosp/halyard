@@ -73,6 +73,8 @@ pub fn check(
         },
     });
 
+    checks.push(sparse_checkout_check());
+
     let graph = repo.commit_graph_if_enabled().ok().flatten();
     let has_graph = graph.is_some();
     checks.push(Check {
@@ -581,6 +583,40 @@ fn token_check(offline: bool) -> Check {
                      GITHUB_TOKEN, GITLAB_TOKEN, FORGEJO_TOKEN, or BITBUCKET_TOKEN (or \
                      run with --offline to silence this check)"
                 .to_owned(),
+        },
+    }
+}
+
+/// The M10 sparse-checkout posture (ADR-0065): a sparse cone that hides
+/// committed manifests silently shrinks the workspace — the planning
+/// commands refuse (`E-DISC-SPARSE`); doctor names the posture.
+fn sparse_checkout_check() -> Check {
+    let sparse = halyard_git::sparse::sparse_status(
+        std::path::Path::new("."),
+        &halyard_discover::is_manifest_path,
+    )
+    .unwrap_or_default();
+    Check {
+        name: "sparse-checkout".to_owned(),
+        ok: !sparse.active || sparse.hidden.is_empty(),
+        detail: if !sparse.active {
+            "full working tree (no sparse checkout)".to_owned()
+        } else if sparse.hidden.is_empty() {
+            "sparse checkout active: every committed manifest is in the checkout".to_owned()
+        } else {
+            format!(
+                "sparse checkout hides {} committed manifest(s) from the working tree ({}); \
+                 widen it with `git sparse-checkout add <dir>` or `git sparse-checkout disable` \
+                 (see E-DISC-SPARSE)",
+                sparse.hidden.len(),
+                sparse
+                    .hidden
+                    .iter()
+                    .take(3)
+                    .cloned()
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            )
         },
     }
 }

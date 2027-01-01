@@ -38,6 +38,9 @@
 //!   with the dev-cycle exemption (§6.6, M1.7).
 //! * [`affected`] — the affected-package selector: the pure
 //!   transitive-dependent closure over the reverse edges (§16.3, M10).
+//! * [`tool_graph`] — the Turborepo/Nx/Bazel graph helpers: parse the
+//!   tools' emitted graphs and reconcile them against the workspace
+//!   graph (M10 step 3, ADR-0066).
 //! * [`ci_selector`] — the CI-selector adapters: the selection rendered
 //!   in Turborepo/Nx/Bazel's own grammars (§16.3/M10 step 2, ADR-0034).
 //! * [`link`] — polyglot link rules (§6.5, M1.7).
@@ -63,6 +66,7 @@ pub mod planner;
 pub mod reason;
 pub mod release_state;
 pub mod rewrite;
+pub mod tool_graph;
 pub mod trie;
 
 pub use affected::{

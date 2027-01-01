@@ -402,6 +402,15 @@ enum Command {
         /// Rendering: text | mermaid | dot | json.
         #[arg(long = "graph-format", value_enum, default_value = "text")]
         graph_format: GraphFormat,
+        /// Reconcile the workspace graph against a graph the tool itself
+        /// emitted (Turborepo / Nx / Bazel; M10 step 3, ADR-0066) —
+        /// requires `--tool-graph`.
+        #[arg(long, value_enum, requires = "tool_graph")]
+        compare: Option<GraphTool>,
+        /// Path to the tool-emitted graph document (e.g. the file
+        /// `nx graph --file=graph.json` wrote).
+        #[arg(long, value_name = "PATH", requires = "compare")]
+        tool_graph: Option<std::path::PathBuf>,
     },
     /// Environment diagnostics (shallow clone? commit-graph? tags?).
     /// `--registries` adds the opt-in §13 registry reachability probe
@@ -515,6 +524,30 @@ impl ManTopic {
     }
 }
 
+/// The `doctor` command's exit code (the checks report their own
+/// verdict in the document; a run that produced a report succeeds).
+fn doctor_command(
+    cli: &Cli,
+    profiler: &mut Profiler,
+    registries: bool,
+) -> Result<ExitCode, CliError> {
+    cmd_doctor(cli, profiler, registries)?;
+    Ok(ExitCode::SUCCESS)
+}
+
+/// The `graph` command's exit code (success; the compare report carries
+/// its own verdict in the document).
+fn graph_command(
+    cli: &Cli,
+    profiler: &mut Profiler,
+    format: GraphFormat,
+    compare: Option<GraphTool>,
+    tool_graph: Option<&std::path::Path>,
+) -> Result<ExitCode, CliError> {
+    cmd_graph(cli, profiler, format, compare, tool_graph)?;
+    Ok(ExitCode::SUCCESS)
+}
+
 /// `graph --graph-format` targets (§16.2).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
 enum GraphFormat {
@@ -526,6 +559,29 @@ enum GraphFormat {
     Dot,
     /// JSON edges.
     Json,
+}
+
+/// `graph --compare` tool graphs (M10 step 3, ADR-0066): the closed
+/// set of tools whose emitted dependency graph halyard reconciles
+/// against its own workspace graph.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
+enum GraphTool {
+    /// Turborepo's `turbo query` package graph (JSON).
+    Turbo,
+    /// Nx's `nx graph --file` `ProjectGraph` document (JSON).
+    Nx,
+    /// Bazel's `bazel query --output=graph` Graphviz DOT.
+    Bazel,
+}
+
+impl From<GraphTool> for halyard_core::tool_graph::ToolKind {
+    fn from(tool: GraphTool) -> Self {
+        match tool {
+            GraphTool::Turbo => Self::Turbo,
+            GraphTool::Nx => Self::Nx,
+            GraphTool::Bazel => Self::Bazel,
+        }
+    }
 }
 
 /// `affected --ci` systems (§16.3/M10 step 2, ADR-0034): the closed
@@ -776,14 +832,18 @@ fn run(cli: &Cli, profiler: &mut Profiler) -> Result<ExitCode, CliError> {
             cmd_bench(cli, profiler, *iterations)?;
             Ok(ExitCode::SUCCESS)
         }
-        Command::Graph { graph_format } => {
-            cmd_graph(cli, profiler, *graph_format)?;
-            Ok(ExitCode::SUCCESS)
-        }
-        Command::Doctor { registries } => {
-            cmd_doctor(cli, profiler, *registries)?;
-            Ok(ExitCode::SUCCESS)
-        }
+        Command::Graph {
+            graph_format,
+            compare,
+            tool_graph,
+        } => graph_command(
+            cli,
+            profiler,
+            *graph_format,
+            *compare,
+            tool_graph.as_deref(),
+        ),
+        Command::Doctor { registries } => doctor_command(cli, profiler, *registries),
         Command::Schema { what } => Ok(cmd_schema(*what)),
         Command::Completions { shell } => {
             let mut command = Cli::command();
@@ -3562,8 +3622,39 @@ fn cmd_affected(
 }
 
 /// The `graph` command.
-fn cmd_graph(cli: &Cli, profiler: &mut Profiler, format: GraphFormat) -> Result<(), CliError> {
+fn cmd_graph(
+    cli: &Cli,
+    profiler: &mut Profiler,
+    format: GraphFormat,
+    compare: Option<GraphTool>,
+    tool_graph: Option<&std::path::Path>,
+) -> Result<(), CliError> {
     let context = context(cli, profiler)?;
+    if let Some(tool) = compare {
+        let path = tool_graph.ok_or_else(|| {
+            CliError::new(
+                "E-CLI-GRAPH",
+                "--compare needs --tool-graph <path>: the document the tool emitted",
+            )
+        })?;
+        let text = std::fs::read_to_string(path).map_err(|e| {
+            CliError::new(
+                "E-CLI-GRAPH",
+                format!("cannot read the tool graph {}: {e}", path.display()),
+            )
+        })?;
+        let kind: halyard_core::tool_graph::ToolKind = tool.into();
+        let graph = halyard_core::tool_graph::parse(kind, &text)
+            .map_err(|e| CliError::new("E-CLI-GRAPH", e.to_string()))?;
+        let report =
+            halyard_core::tool_graph::reconcile(&context.discovery.workspace, kind, &graph);
+        match cli.format {
+            Format::Json => print_pretty_json(&render::graph_compare_json(&report))?,
+            Format::Gha => print!("{}", render::graph_compare_gha(&report)),
+            Format::Human => print!("{}", render::graph_compare_human(&report)),
+        }
+        return Ok(());
+    }
     match cli.format {
         Format::Json => print_pretty_json(&json_value(&render::graph_edges(&context))?)?,
         _ => match format {
@@ -4629,6 +4720,45 @@ struct Context {
 /// is given ([`plan_cache`]); the cache-key components (trie layout hash,
 /// config hash) ride along so a layout or policy change invalidates the
 /// cached attributions cleanly (§8.7).
+/// Refuses a sparse checkout that hides committed manifest-shaped paths
+/// from the working tree (`E-DISC-SPARSE`, M10). A git-less checkout or
+/// a non-sparse one passes untouched; a sparse cone covering every
+/// committed manifest passes too (the workspace is complete —
+/// ADR-0065).
+fn reject_hidden_sparse_manifests() -> Result<(), CliError> {
+    let root = std::path::Path::new(".");
+    let Ok(status) = halyard_git::sparse::sparse_status(root, &halyard_discover::is_manifest_path)
+    else {
+        return Ok(());
+    };
+    if !status.active || status.hidden.is_empty() {
+        return Ok(());
+    }
+    let names: Vec<&str> = status.hidden.iter().take(5).map(String::as_str).collect();
+    let more = if status.hidden.len() > names.len() {
+        format!(" and {} more", status.hidden.len() - names.len())
+    } else {
+        String::new()
+    };
+    let first = names
+        .first()
+        .copied()
+        .unwrap_or_default()
+        .rsplit_once('/')
+        .map_or_else(|| ".", |(dir, _)| dir);
+    Err(CliError::new(
+        "E-DISC-SPARSE",
+        format!(
+            "the sparse checkout hides {} committed package manifest(s) from the working \
+             tree ({}{more}); the workspace would silently shrink. Widen the sparse cone \
+             (e.g. `git sparse-checkout add {first}` — or disable sparse checkout: \
+             `git sparse-checkout disable`) and re-run (E-DISC-SPARSE)",
+            status.hidden.len(),
+            names.join(", ")
+        ),
+    ))
+}
+
 fn context(cli: &Cli, profiler: &mut Profiler) -> Result<Context, CliError> {
     context_with_base(cli, profiler, None)
 }
@@ -4655,6 +4785,12 @@ fn context_with_base(
             discover_repo(std::path::Path::new("."), &input)
         })
         .map_err(|e| CliError::new(e.code(), e.to_string()))?;
+    // M10 sparse-checkout awareness: discovery walks the working tree,
+    // so a sparse cone hiding committed package manifests would
+    // silently shrink the workspace. Refuse naming the hidden paths; a
+    // sparse checkout whose cone covers every manifest is complete and
+    // plans normally (ADR-0065).
+    reject_hidden_sparse_manifests()?;
     // §10.3 branch-bound channels (ADR-0025): the checked-out branch
     // picks the channel — a binding wins, the unbound default fills the
     // rest. Applied before the cache key is computed, so the §8.7

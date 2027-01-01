@@ -63,6 +63,7 @@ repository path column names the page file to open.
 | `E-DISC-NO-PACKAGE` | discovery empty repo (M1.5) | `docs/errors/E-DISC-NO-PACKAGE.md` |
 | `E-DISC-DUPLICATE` | discovery duplicate members (M1.5) | `docs/errors/E-DISC-DUPLICATE.md` |
 | `E-DISC-LINK-UNKNOWN` | discovery polyglot links (M1.7) | `docs/errors/E-DISC-LINK-UNKNOWN.md` |
+| `E-DISC-SPARSE` | sparse checkout hides committed manifests (M10) | `docs/errors/E-DISC-SPARSE.md` |
 | `E-GRAPH-CYCLE` | workspace graph cycles (M1.7) | `docs/errors/E-GRAPH-CYCLE.md` |
 | `E-GIT-OPEN` | git engine repo open (M2) | `docs/errors/E-GIT-OPEN.md` |
 | `E-GIT-HEAD` | git engine unborn HEAD (M2) | `docs/errors/E-GIT-HEAD.md` |
@@ -119,6 +120,7 @@ repository path column names the page file to open.
 | `E-PUB-EFFECT` | publish tool failure row (M5.2, §13.7) | `docs/errors/E-PUB-EFFECT.md` |
 | `E-PUB-AUTH` | publish token present-but-empty refused before any spawn (M5.3 step 1, ADR-0019); the OIDC context detection + exchange refusals (M5.3 step 3, ADR-0031); the npm provenance runtime refusal (M5.3 step 6, ADR-0033) | `docs/errors/E-PUB-AUTH.md` |
 | `E-CLI-PUBLISH` | `publish` live mode contradicts `--offline` (M5.2) | `docs/errors/E-CLI-PUBLISH.md` |
+| `E-CLI-GRAPH` | CLI `graph --compare` tool-graph read/parse refusal (M10 step 3) | `docs/errors/E-CLI-GRAPH.md` |
 | `E-ACTION-OUTPUT` | action-output seam: an output name/value the GITHUB_OUTPUT grammar cannot carry verbatim, or the sink is unwritable (§12 step 1, ADR-0037) | `docs/errors/E-ACTION-OUTPUT.md` |
 | `E-ACTION-SUMMARY` | action-output seam: the §12 job summary has no GITHUB_STEP_SUMMARY sink or the sink is unwritable (§12 step 1, ADR-0037) | `docs/errors/E-ACTION-SUMMARY.md` |
 | `E-ACTION-PLAN` | action-output seam: the canonical plan file cannot be written (§12 step 1, ADR-0037) | `docs/errors/E-ACTION-PLAN.md` |

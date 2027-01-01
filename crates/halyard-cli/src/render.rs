@@ -2425,3 +2425,85 @@ pub fn bench_gha(report: &crate::bench::BenchReport) -> String {
     );
     out
 }
+
+/// The `graph --compare` reconciliation as the human report (M10 step
+/// 3, ADR-0066): the tool graph's shape, the matched subset and every
+/// edge either side lacks — the named disagreement instead of a wrong
+/// CI selection.
+pub fn graph_compare_human(report: &halyard_core::tool_graph::Reconciliation) -> String {
+    let mut out = format!(
+        "halyard graph --compare {}\ntool graph: {} nodes, {} edges · matched: {} nodes, {} edges\nagreement: {}\n",
+        report.tool,
+        report.tool_nodes,
+        report.tool_edges,
+        report.matched_nodes,
+        report.matched_edges,
+        if report.agreement { "yes" } else { "no" }
+    );
+    if !report.missing_in_halyard.is_empty() {
+        let _ = writeln!(
+            out,
+            "edges only in the tool graph (missing in halyard): {}",
+            report.missing_in_halyard.len()
+        );
+        for (from, to) in &report.missing_in_halyard {
+            let _ = writeln!(out, "  {from} -> {to}");
+        }
+    }
+    if !report.missing_in_tool.is_empty() {
+        let _ = writeln!(
+            out,
+            "edges only in halyard (missing in the tool graph): {}",
+            report.missing_in_tool.len()
+        );
+        for (from, to) in &report.missing_in_tool {
+            let _ = writeln!(out, "  {from} -> {to}");
+        }
+    }
+    out
+}
+
+/// The `graph --compare` reconciliation as the stable JSON document
+/// (I3): name-sorted edge lists in the fixed field order.
+pub fn graph_compare_json(report: &halyard_core::tool_graph::Reconciliation) -> serde_json::Value {
+    let rows = |edges: &[(String, String)]| -> Vec<serde_json::Value> {
+        edges
+            .iter()
+            .map(|(from, to)| serde_json::json!({ "from": from, "to": to }))
+            .collect()
+    };
+    serde_json::json!({
+        "schema": "halyard-graph-compare/v1",
+        "tool": report.tool.name(),
+        "tool_nodes": report.tool_nodes,
+        "tool_edges": report.tool_edges,
+        "matched_nodes": report.matched_nodes,
+        "matched_edges": report.matched_edges,
+        "missing_in_halyard": rows(&report.missing_in_halyard),
+        "missing_in_tool": rows(&report.missing_in_tool),
+        "agreement": report.agreement,
+    })
+}
+
+/// The `graph --compare` reconciliation as a GHA job summary (§16.3).
+pub fn graph_compare_gha(report: &halyard_core::tool_graph::Reconciliation) -> String {
+    let mut out = format!(
+        "## halyard graph --compare {}\n\n{} tool nodes / {} tool edges · matched: {} nodes / {} edges · agreement: **{}**\n\n",
+        report.tool,
+        report.tool_nodes,
+        report.tool_edges,
+        report.matched_nodes,
+        report.matched_edges,
+        if report.agreement { "yes" } else { "no" }
+    );
+    if !report.missing_in_halyard.is_empty() || !report.missing_in_tool.is_empty() {
+        out.push_str("| side | from | to |\n|---|---|---|\n");
+        for (from, to) in &report.missing_in_halyard {
+            let _ = writeln!(out, "| tool | {from} | {to} |");
+        }
+        for (from, to) in &report.missing_in_tool {
+            let _ = writeln!(out, "| halyard | {from} | {to} |");
+        }
+    }
+    out
+}

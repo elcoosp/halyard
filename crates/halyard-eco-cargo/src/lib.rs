@@ -228,7 +228,11 @@ fn enumerate_members(
     for pattern in patterns {
         if halyard_core::glob::matches(pattern, "") || !has_glob_meta(pattern) {
             // Explicit directory member (or the workspace root itself).
-            if dirs.contains(&pattern.as_str())
+            // `dirs` is sorted (the context's inventory is ordered), so
+            // the membership test is a binary search: a 10k-member
+            // `members = [...]` list must not scan the directory list
+            // once per entry (M10 scale).
+            if dirs.binary_search(&pattern.as_str()).is_ok()
                 || pattern.is_empty()
                 || ctx.file(&format!("{pattern}/Cargo.toml")).is_some()
                 || ctx.file("Cargo.toml").is_some() && pattern.is_empty()

@@ -244,15 +244,30 @@ pub fn discover_from_ctx(
         }
     }
     // Resolve proven-internal dependency rows to edges (§5.3: out edges
-    // to workspace members only).
+    // to workspace members only). Both lookups ride name indexes built
+    // once over the registered packages: the scale half of M10 (10k
+    // packages) cannot afford a linear scan per row or per dependency.
+    let mut by_name: std::collections::BTreeMap<String, PkgId> = std::collections::BTreeMap::new();
+    let mut by_ecosystem_name: std::collections::BTreeMap<(String, String), PkgId> =
+        std::collections::BTreeMap::new();
+    for pkg in workspace.packages() {
+        let Some(name) = workspace.interner().get(pkg.name) else {
+            continue;
+        };
+        by_name.entry(name.to_owned()).or_insert(pkg.id);
+        let label = ecosystem_label(workspace.interner(), pkg.ecosystem).to_owned();
+        by_ecosystem_name
+            .entry((label, name.to_owned()))
+            .or_insert(pkg.id);
+    }
     for (ecosystem, rows) in &raw_rows {
         for row in rows {
-            let Some(pkg) = workspace.find_by_name(&row.name) else {
+            let Some(pkg) = by_name.get(&row.name).copied() else {
                 continue;
             };
             let mut edges: Vec<DepEdge> = Vec::new();
             for dep in &row.deps {
-                if let Some(edge) = resolve_dep(&workspace, *ecosystem, dep) {
+                if let Some(edge) = resolve_dep(&workspace, &by_ecosystem_name, *ecosystem, dep) {
                     edges.push(edge);
                 }
             }
@@ -351,17 +366,19 @@ fn register_package(
 /// ecosystem member by name; everything else is registry-resolved by the
 /// package manager and stays external (this is what makes the cargo
 /// differential exact).
-fn resolve_dep(workspace: &Workspace, ecosystem: Ecosystem, dep: &RawDep) -> Option<DepEdge> {
+fn resolve_dep(
+    workspace: &Workspace,
+    by_ecosystem_name: &std::collections::BTreeMap<(String, String), PkgId>,
+    ecosystem: Ecosystem,
+    dep: &RawDep,
+) -> Option<DepEdge> {
     if !dep.internal {
         return None;
     }
-    let target = workspace
-        .packages()
-        .iter()
-        .find(|p| {
-            p.ecosystem == ecosystem && workspace.interner().get(p.name) == Some(dep.name.as_str())
-        })
-        .map(|p| p.id)?;
+    let label = ecosystem_label(workspace.interner(), ecosystem);
+    let target = by_ecosystem_name
+        .get(&(label.to_owned(), dep.name.clone()))
+        .copied()?;
     Some(DepEdge {
         to: target,
         kind: dep.kind,
@@ -404,6 +421,93 @@ fn is_docker_manifest(path: &str) -> bool {
 /// Walks `root` and reads every manifest-shaped file — plus the
 /// config-declared `[[generic]]` version files — into a
 /// [`DiscoverCtx`].
+/// True when the repo-relative path (forward slashes) is one of the
+/// manifest-shaped files discovery reads — the single predicate the walk
+/// and the sparse-checkout check share, so "a committed package manifest
+/// is hidden from the checkout" means exactly what the walk would have
+/// read.
+pub fn is_manifest_path(rel: &str) -> bool {
+    let lower = rel.to_ascii_lowercase();
+    rel == "Cargo.toml"
+        || rel == "package.json"
+        || rel == "pnpm-workspace.yaml"
+        || rel == "pyproject.toml"
+        || rel == "go.mod"
+        || rel == "go.work"
+        || rel == "pom.xml"
+        || rel == "pubspec.yaml"
+        || rel.ends_with("/Cargo.toml")
+        || rel.ends_with("/package.json")
+        || rel.ends_with("/pyproject.toml")
+        || rel.ends_with("/go.mod")
+        || rel.ends_with("/pom.xml")
+        || rel.ends_with("/pubspec.yaml")
+        // M8 (ADR-0058 continued): the maven adapter's Gradle half
+        // owns the `build.gradle` / `build.gradle.kts` literal-
+        // assignment grammar — the documented build-file names join
+        // the walk (root and nested), and the sibling
+        // `settings.gradle` / `settings.gradle.kts` governance files
+        // join it too (the multi-project aggregator shape; a
+        // settings file is never a package manifest — it carries no
+        // version slot — but discovery reads its `rootProject.name`
+        // / `include` grammar for the governed names). `buildSrc`
+        // and `init.gradle` stay out of the subset.
+        || ((rel == "build.gradle"
+            || rel == "build.gradle.kts"
+            || rel.ends_with("/build.gradle")
+            || rel.ends_with("/build.gradle.kts"))
+            && !rel.split('/').any(|component| component == "buildSrc"))
+        || rel == "settings.gradle"
+        || rel == "settings.gradle.kts"
+        || rel.ends_with("/settings.gradle")
+        || rel.ends_with("/settings.gradle.kts")
+        // The Gradle project-property file: the `version` property
+        // is the inherited version site of a build file with no
+        // `version = …` assignment (root and nested).
+        || rel == "gradle.properties"
+        || rel.ends_with("/gradle.properties")
+        // M8 (ADR-0059): the nuget adapter owns the SDK-style
+        // project-file grammar — `.csproj`, `.vbproj` and `.fsproj`
+        // all join the walk.
+        || lower.ends_with(".csproj")
+        || lower.ends_with(".vbproj")
+        || lower.ends_with(".fsproj")
+        // M8 (ADR-0061): the rubygems adapter owns the `.gemspec`
+        // grammar — every gemspec file joins the walk, and so do the
+        // external version carriers its dynamic-version resolution
+        // reads (`lib/.../version.rb`, the gem-root `VERSION`).
+        || rel.ends_with(".gemspec")
+        || rel == "version.rb"
+        || rel.ends_with("/version.rb")
+        || rel == "VERSION"
+        || rel.ends_with("/VERSION")
+        // M8 (ADR-0063): the docker adapter owns the Docker
+        // manifest grammar — the documented default build input and
+        // its suffixed variants (`Dockerfile.<suffix>`,
+        // `<stem>.Dockerfile`) join the walk.
+        || is_docker_manifest(rel)
+        // M8 (ADR-0064): the blood adapter owns the package.blood /
+        // workspace.blood block-literal grammar — every manifest
+        // joins the walk (root and nested).
+        || rel == "package.blood"
+        || rel.ends_with("/package.blood")
+        || rel == "workspace.blood"
+        || rel.ends_with("/workspace.blood")
+        // CPM slice 6: the nuget adapter's central package
+        // management files — every `Directory.Packages.props` joins
+        // the walk (root and nested, the NuGet scope rule).
+        || rel == "Directory.Packages.props"
+        || rel.ends_with("/Directory.Packages.props")
+        // The shared MSBuild defaults file: the nearest
+        // `Directory.Build.props` supplies a project's inherited
+        // pack version (root and nested).
+        || rel == "Directory.Build.props"
+        || rel.ends_with("/Directory.Build.props")
+}
+
+/// Walks `root` and reads every manifest-shaped file ([`is_manifest_path`])
+/// — plus the config-declared `[[generic]]` version files — into a
+/// [`DiscoverCtx`].
 pub fn collect_ctx(
     root: &Path,
     generic_specs: &[GenericFileSpec],
@@ -440,90 +544,21 @@ pub fn collect_ctx(
             message: e.to_string(),
         })?;
         let path = entry.path();
-        if !path.is_file() {
+        // The walk entry already carries the readdir file type on every
+        // supported filesystem; fall back to a stat only when it does
+        // not. At 10k packages the saved stats are the difference
+        // between one syscall and two per walked entry (M10 scale).
+        let is_file = entry
+            .file_type()
+            .map_or_else(|| path.is_file(), |file_type| file_type.is_file());
+        if !is_file {
             continue;
         }
         let Some(rel) = path.strip_prefix(root).ok().and_then(|r| r.to_str()) else {
             continue;
         };
         let rel = rel.replace('\\', "/");
-        let lower = rel.to_ascii_lowercase();
-        let is_manifest = rel == "Cargo.toml"
-            || rel == "package.json"
-            || rel == "pnpm-workspace.yaml"
-            || rel == "pyproject.toml"
-            || rel == "go.mod"
-            || rel == "go.work"
-            || rel == "pom.xml"
-            || rel == "pubspec.yaml"
-            || rel.ends_with("/Cargo.toml")
-            || rel.ends_with("/package.json")
-            || rel.ends_with("/pyproject.toml")
-            || rel.ends_with("/go.mod")
-            || rel.ends_with("/pom.xml")
-            || rel.ends_with("/pubspec.yaml")
-            // M8 (ADR-0058 continued): the maven adapter's Gradle half
-            // owns the `build.gradle` / `build.gradle.kts` literal-
-            // assignment grammar — the documented build-file names join
-            // the walk (root and nested), and the sibling
-            // `settings.gradle` / `settings.gradle.kts` governance files
-            // join it too (the multi-project aggregator shape; a
-            // settings file is never a package manifest — it carries no
-            // version slot — but discovery reads its `rootProject.name`
-            // / `include` grammar for the governed names). `buildSrc`
-            // and `init.gradle` stay out of the subset.
-            || ((rel == "build.gradle"
-                || rel == "build.gradle.kts"
-                || rel.ends_with("/build.gradle")
-                || rel.ends_with("/build.gradle.kts"))
-                && !rel.split('/').any(|component| component == "buildSrc"))
-            || rel == "settings.gradle"
-            || rel == "settings.gradle.kts"
-            || rel.ends_with("/settings.gradle")
-            || rel.ends_with("/settings.gradle.kts")
-            // The Gradle project-property file: the `version` property
-            // is the inherited version site of a build file with no
-            // `version = …` assignment (root and nested).
-            || rel == "gradle.properties"
-            || rel.ends_with("/gradle.properties")
-            // M8 (ADR-0059): the nuget adapter owns the SDK-style
-            // project-file grammar — `.csproj`, `.vbproj` and `.fsproj`
-            // all join the walk.
-            || lower.ends_with(".csproj")
-            || lower.ends_with(".vbproj")
-            || lower.ends_with(".fsproj")
-            // M8 (ADR-0061): the rubygems adapter owns the `.gemspec`
-            // grammar — every gemspec file joins the walk, and so do the
-            // external version carriers its dynamic-version resolution
-            // reads (`lib/.../version.rb`, the gem-root `VERSION`).
-            || rel.ends_with(".gemspec")
-            || rel == "version.rb"
-            || rel.ends_with("/version.rb")
-            || rel == "VERSION"
-            || rel.ends_with("/VERSION")
-            // M8 (ADR-0063): the docker adapter owns the Docker
-            // manifest grammar — the documented default build input and
-            // its suffixed variants (`Dockerfile.<suffix>`,
-            // `<stem>.Dockerfile`) join the walk.
-            || is_docker_manifest(&rel)
-            // M8 (ADR-0064): the blood adapter owns the package.blood /
-            // workspace.blood block-literal grammar — every manifest
-            // joins the walk (root and nested).
-            || rel == "package.blood"
-            || rel.ends_with("/package.blood")
-            || rel == "workspace.blood"
-            || rel.ends_with("/workspace.blood")
-            // CPM slice 6: the nuget adapter's central package
-            // management files — every `Directory.Packages.props` joins
-            // the walk (root and nested, the NuGet scope rule).
-            || rel == "Directory.Packages.props"
-            || rel.ends_with("/Directory.Packages.props")
-            // The shared MSBuild defaults file: the nearest
-            // `Directory.Build.props` supplies a project's inherited
-            // pack version (root and nested).
-            || rel == "Directory.Build.props"
-            || rel.ends_with("/Directory.Build.props");
-        if !is_manifest {
+        if !is_manifest_path(&rel) {
             continue;
         }
         let bytes = std::fs::read(path).map_err(|e| DiscoverError::Io {
