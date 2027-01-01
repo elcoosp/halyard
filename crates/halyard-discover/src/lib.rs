@@ -538,6 +538,11 @@ pub fn collect_ctx(
             )
         })
         .build();
+    // Walk first, read after: the reads are independent per file, so a
+    // large workspace reads them in parallel (scoped threads, §14.2
+    // "parallelism only when N > threshold"); the result order is the
+    // walk order, so errors stay deterministic.
+    let mut manifests: Vec<(String, std::path::PathBuf)> = Vec::new();
     for entry in walker {
         let entry = entry.map_err(|e| DiscoverError::Io {
             path: root.display().to_string(),
@@ -566,11 +571,71 @@ pub fn collect_ctx(
         if !is_manifest_path(&rel) {
             continue;
         }
-        let bytes = std::fs::read(path).map_err(|e| DiscoverError::Io {
-            path: rel.clone(),
-            message: e.to_string(),
-        })?;
+        manifests.push((rel, path.to_path_buf()));
+    }
+    let bytes = read_manifests(&manifests)?;
+    for ((rel, _), bytes) in manifests.into_iter().zip(bytes) {
         ctx.insert_file(&rel, bytes);
     }
     Ok(ctx)
+}
+
+/// Below this many manifest files the reads stay sequential (the thread
+/// spawn is not worth it for small workspaces).
+const PARALLEL_READ_THRESHOLD: usize = 128;
+
+/// Upper bound on reader threads: the walk is I/O-bound and the host is
+/// shared (§14.2 — parallelism only when N > threshold).
+const MAX_READ_THREADS: usize = 8;
+
+/// Reads every manifest file in order; large workspaces fan the reads
+/// out over scoped threads and reassemble the results in the original
+/// order (deterministic errors: the first failing path in walk order).
+fn read_manifests(
+    manifests: &[(String, std::path::PathBuf)],
+) -> Result<Vec<Vec<u8>>, DiscoverError> {
+    let sequential =
+        |files: &[(String, std::path::PathBuf)]| -> Vec<Result<Vec<u8>, DiscoverError>> {
+            files
+                .iter()
+                .map(|(rel, path)| {
+                    std::fs::read(path).map_err(|e| DiscoverError::Io {
+                        path: rel.clone(),
+                        message: e.to_string(),
+                    })
+                })
+                .collect()
+        };
+    let count = manifests.len();
+    let threads = std::thread::available_parallelism()
+        .map_or(1, std::num::NonZeroUsize::get)
+        .min(MAX_READ_THREADS)
+        .min(count);
+    if count < PARALLEL_READ_THRESHOLD || threads <= 1 {
+        return sequential(manifests).into_iter().collect();
+    }
+    let chunk = count.div_ceil(threads);
+    let mut results: Vec<Result<Vec<u8>, DiscoverError>> = Vec::with_capacity(count);
+    let mut worker_failed = false;
+    std::thread::scope(|scope| {
+        let handles: Vec<_> = manifests
+            .chunks(chunk)
+            .map(|chunk_files| scope.spawn(|| sequential(chunk_files)))
+            .collect();
+        for handle in handles {
+            match handle.join() {
+                Ok(chunk_results) => results.extend(chunk_results),
+                Err(_) => worker_failed = true,
+            }
+        }
+    });
+    if worker_failed {
+        return Err(DiscoverError::Io {
+            path: manifests
+                .first()
+                .map_or_else(String::new, |(rel, _)| rel.clone()),
+            message: "a manifest read worker thread panicked".to_owned(),
+        });
+    }
+    results.into_iter().collect()
 }

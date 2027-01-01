@@ -83,6 +83,22 @@ directory entry already carries the readdir file type.
   session report. The ratio is the load-tolerant claim; the absolute
   numbers are loaded-host.
 
+## Follow-up: parallel manifest reads
+
+With the quadratic work gone, discover's remaining cost is the
+per-manifest read syscalls. `collect_ctx` now walks first and reads
+after: at 128+ manifest files the reads fan out over scoped threads
+(up to 8, `§14.2` "parallelism only when N > threshold") and the
+results are reassembled in walk order, so errors stay deterministic.
+ABBA on the 10k fixture, 4 pairs with 5 timed passes each (load1
+33–41): discover 2305 → 2043 ms (**1.13×**); an earlier 5-pair run at
+load1 15–24 measured 1918 → 1747 ms (1.10×). The direction is
+consistent; the win is modest because the single-threaded directory
+walk (10k dir opens/readdirs) and gitignore metadata dominate. The
+threshold keeps small workspaces sequential (no thread spawn), and the
+qword order of `DiscoverCtx` is unchanged (BTree maps; a 200-crate test
+pins deterministic order).
+
 ## Consequences
 
 - A 10k-package workspace's planning pipeline drops from ~7.2 s to

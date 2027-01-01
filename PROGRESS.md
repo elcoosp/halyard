@@ -4212,3 +4212,17 @@ Status values: `not started` / `partial` / `done` / `blocked`.
   lines carrying an attribute block were dropped (parser reads the
   first quoted label as the node; test). Mutations verified the new
   tests are load-bearing.
+
+### 2027-01-01 — M10 follow-up: parallel manifest reads + CI green fixes
+
+- **CI red on `ea4b9ff` fixed (`5d9534c`):** clippy 1.101's
+  `unnecessary_lazy_evaluations` on the sparse refusal's `map_or_else`
+  literal default, and the unix-only symlink test's imports/type alias
+  now gated `#[cfg(unix)]` (windows `-D unused`).
+- **Parallel manifest reads (`halyard-discover`, ADR-0067 follow-up):**
+  `collect_ctx` walks first, then reads manifest files; at ≥ 128 files
+  the reads run on up to 8 scoped threads and reassemble in walk order
+  (deterministic errors). ABBA on the 10k fixture: discover 2305 → 2043
+  ms (1.13×, load1 33–41, 4 pairs × 5 passes), earlier run 1918 → 1747
+  ms (1.10×, load1 15–24). Test: a 200-crate workspace reads every
+  manifest deterministically.
