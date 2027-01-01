@@ -3,10 +3,8 @@
 //! which must not change what counts as a manifest — a symlinked
 //! manifest is still followed (the old `path.is_file()` behaviour).
 
-#[cfg(unix)]
 use halyard_discover::{DiscoverInput, discover_repo};
 
-#[cfg(unix)]
 type BoxError = Box<dyn std::error::Error>;
 
 #[cfg(unix)]

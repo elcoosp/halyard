@@ -97,7 +97,10 @@ consistent; the win is modest because the single-threaded directory
 walk (10k dir opens/readdirs) and gitignore metadata dominate. The
 threshold keeps small workspaces sequential (no thread spawn), and the
 qword order of `DiscoverCtx` is unchanged (BTree maps; a 200-crate test
-pins deterministic order).
+pins deterministic order). Accepted behaviour change (blind review, low):
+the walk now completes before the reads, so when a workspace has both an
+unreadable manifest and a walk error the walk error is reported first;
+both are E-DISC-IO and the outcome is deterministic.
 
 ## Consequences
 
