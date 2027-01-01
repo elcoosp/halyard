@@ -430,7 +430,18 @@ id = "core-minor"
 kind = "min-bump"
 packages = ["core-*"]
 min = "minor"
+
+[[policy]]
+id = "core-minor-anywhere"
+kind = "cel"
+expr = 'releases.exists(r, r.package.startsWith("core-") && r.bump_level >= 2)'
 ```
+
+A `cel` gate (M12 step 2, ADR-0069) evaluates a pure CEL-subset
+expression over `now` (Unix seconds), `packages` and `releases`
+(`package`, `from`, `to`, `bump`, `bump_level`); a syntax error refuses
+`E-CFG-POLICY` at resolve, and a non-boolean or unevaluable expression
+fails the gate closed.
 
 Each gate reports a verdict with its subjects in the human,
 `halyard-policy/v1` JSON and GHA formats; a selector matching no

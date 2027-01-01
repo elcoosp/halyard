@@ -58,7 +58,7 @@ pub struct PolicyCfg {
     /// Stable gate id (required, unique across entries).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub id: Option<String>,
-    /// Gate kind: `freeze` | `min-bump` | `max-bump` | `hold`.
+    /// Gate kind: `freeze` | `min-bump` | `max-bump` | `hold` | `cel`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kind: Option<PolicyKindCfg>,
     /// Freeze window start, RFC 3339 UTC (`YYYY-MM-DDTHH:MM:SSZ`).
@@ -76,6 +76,9 @@ pub struct PolicyCfg {
     /// Maximum bump (`max-bump`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max: Option<BumpLevel>,
+    /// The boolean expression (`cel`, M12 step 2, ADR-0069).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expr: Option<String>,
 }
 
 /// The `[[policy]] kind` values (kebab-case in the config).
@@ -91,6 +94,8 @@ pub enum PolicyKindCfg {
     MaxBump,
     /// Selected packages must not release.
     Hold,
+    /// A CEL-subset boolean expression over the plan context.
+    Cel,
 }
 
 /// `[repo]` section.

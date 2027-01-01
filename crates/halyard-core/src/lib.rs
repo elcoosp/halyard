@@ -40,6 +40,8 @@
 //!   transitive-dependent closure over the reverse edges (§16.3, M10).
 //! * [`policy`] — release gates as code: the `[[policy]]` gate
 //!   evaluation over the pending plan (M12 step 1, ADR-0068).
+//! * [`cel`] — the CEL-subset expression evaluator behind the `cel`
+//!   gate (M12 step 2, ADR-0069).
 //! * [`tool_graph`] — the Turborepo/Nx/Bazel graph helpers: parse the
 //!   tools' emitted graphs and reconcile them against the workspace
 //!   graph (M10 step 3, ADR-0066).
@@ -52,6 +54,7 @@ pub mod affected;
 pub mod bitset;
 pub mod bump;
 pub mod canonical;
+pub mod cel;
 pub mod change_file;
 pub mod ci_selector;
 pub mod discover;

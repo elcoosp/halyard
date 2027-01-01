@@ -279,3 +279,34 @@ fn gates_conflict_with_exit_code() -> Result<(), BoxError> {
     );
     Ok(())
 }
+
+#[test]
+fn a_cel_gate_evaluates_over_the_pending_plan() -> Result<(), BoxError> {
+    let mut fx = build_workspace(
+        "cel",
+        "[[policy]]\nid = \"needs-minor\"\nkind = \"cel\"\nexpr = 'releases.exists(r, r.bump == \"minor\")'\n",
+    )?;
+    pending_feat(&mut fx)?;
+    let (code, text) = halyard(fx.root(), &["check", "--gates"])?;
+    assert_eq!(code, 0, "a pending minor satisfies the expression: {text}");
+    assert!(
+        text.contains("pass cel `needs-minor`"),
+        "the human row names the cel gate: {text}"
+    );
+
+    let mut fx = build_workspace(
+        "cel-fail",
+        "[[policy]]\nid = \"needs-major\"\nkind = \"cel\"\nexpr = 'releases.exists(r, r.bump == \"major\")'\n",
+    )?;
+    pending_feat(&mut fx)?;
+    let (code, text) = halyard(fx.root(), &["check", "--gates", "--format", "json"])?;
+    assert_eq!(
+        code, 1,
+        "a pending minor fails the major expression: {text}"
+    );
+    assert!(
+        text.contains("\"kind\": \"cel\""),
+        "the kind rides the report: {text}"
+    );
+    Ok(())
+}

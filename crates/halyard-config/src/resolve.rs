@@ -790,19 +790,12 @@ fn policy_kind_of(
     entry: &crate::model::PolicyCfg,
     label: &str,
 ) -> Result<halyard_core::policy::GateKind, ConfigError> {
-    use crate::model::{BumpLevel, PolicyKindCfg};
-    use halyard_core::plan::Bump;
+    use crate::model::PolicyKindCfg;
     use halyard_core::policy::GateKind;
-    let bump_of = |level: BumpLevel| match level {
-        BumpLevel::None => Bump::None,
-        BumpLevel::Patch => Bump::Patch,
-        BumpLevel::Minor => Bump::Minor,
-        BumpLevel::Major => Bump::Major,
-    };
     let Some(kind) = entry.kind else {
         return Err(policy_fail(
             label,
-            "`kind` is required (freeze | min-bump | max-bump | hold)",
+            "`kind` is required (freeze | min-bump | max-bump | hold | cel)",
         ));
     };
     let packages: Vec<String> = entry.packages.iter().map(|p| p.trim().to_owned()).collect();
@@ -814,23 +807,85 @@ fn policy_kind_of(
     }
     let timed = entry.start.is_some() || entry.end.is_some();
     let bounded = entry.min.is_some() || entry.max.is_some();
+    let expression = entry.expr.is_some();
     match kind {
         PolicyKindCfg::Freeze => {
-            if !packages.is_empty() || bounded {
+            if !packages.is_empty() || bounded || expression {
                 return Err(policy_fail(
                     label,
-                    "a freeze gate takes only `start`/`end` (no `packages`/`min`/`max`)",
+                    "a freeze gate takes only `start`/`end` (no `packages`/`min`/`max`/`expr`)",
                 ));
             }
             freeze_kind_of(entry, label)
         }
-        PolicyKindCfg::MinBump => {
-            if timed || entry.max.is_some() {
+        PolicyKindCfg::Cel => {
+            if !packages.is_empty() || timed || bounded {
                 return Err(policy_fail(
                     label,
-                    "a min-bump gate takes only `packages` and `min`",
+                    "a cel gate takes only `expr` (no `packages`/`start`/`end`/`min`/`max`)",
                 ));
             }
+            let Some(expr) = entry
+                .expr
+                .as_deref()
+                .map(str::trim)
+                .filter(|e| !e.is_empty())
+            else {
+                return Err(policy_fail(label, "`expr` is required for a cel gate"));
+            };
+            halyard_core::cel::validate(expr).map_err(|reason| {
+                policy_fail(label, &format!("`expr` does not parse: {reason}"))
+            })?;
+            Ok(GateKind::Cel {
+                expr: expr.to_owned(),
+            })
+        }
+        PolicyKindCfg::MinBump | PolicyKindCfg::MaxBump | PolicyKindCfg::Hold => {
+            selector_kind_of(entry, label, kind, packages)
+        }
+    }
+}
+
+/// The selector gates (`min-bump`, `max-bump`, `hold`): each rejects
+/// the fields it does not use and requires a non-empty `packages` list.
+fn selector_kind_of(
+    entry: &crate::model::PolicyCfg,
+    label: &str,
+    kind: crate::model::PolicyKindCfg,
+    packages: Vec<String>,
+) -> Result<halyard_core::policy::GateKind, ConfigError> {
+    use crate::model::{BumpLevel, PolicyKindCfg};
+    use halyard_core::plan::Bump;
+    use halyard_core::policy::GateKind;
+    let bump_of = |level: BumpLevel| match level {
+        BumpLevel::None => Bump::None,
+        BumpLevel::Patch => Bump::Patch,
+        BumpLevel::Minor => Bump::Minor,
+        BumpLevel::Major => Bump::Major,
+    };
+    let timed = entry.start.is_some() || entry.end.is_some();
+    let expression = entry.expr.is_some();
+    if timed || expression {
+        let what = match kind {
+            PolicyKindCfg::MinBump => "a min-bump gate takes only `packages` and `min`",
+            PolicyKindCfg::MaxBump => "a max-bump gate takes only `packages` and `max`",
+            _ => "a hold gate takes only `packages`",
+        };
+        return Err(policy_fail(label, what));
+    }
+    let fail_extra = |extra: bool, what: &str| -> Result<(), ConfigError> {
+        if extra {
+            Err(policy_fail(label, what))
+        } else {
+            Ok(())
+        }
+    };
+    match kind {
+        PolicyKindCfg::MinBump => {
+            fail_extra(
+                entry.max.is_some(),
+                "a min-bump gate takes only `packages` and `min`",
+            )?;
             if packages.is_empty() {
                 return Err(policy_fail(label, "`packages` must name at least one glob"));
             }
@@ -849,12 +904,10 @@ fn policy_kind_of(
             })
         }
         PolicyKindCfg::MaxBump => {
-            if timed || entry.min.is_some() {
-                return Err(policy_fail(
-                    label,
-                    "a max-bump gate takes only `packages` and `max`",
-                ));
-            }
+            fail_extra(
+                entry.min.is_some(),
+                "a max-bump gate takes only `packages` and `max`",
+            )?;
             if packages.is_empty() {
                 return Err(policy_fail(label, "`packages` must name at least one glob"));
             }
@@ -872,10 +925,11 @@ fn policy_kind_of(
                 max: bump_of(max),
             })
         }
-        PolicyKindCfg::Hold => {
-            if timed || bounded {
-                return Err(policy_fail(label, "a hold gate takes only `packages`"));
-            }
+        _ => {
+            fail_extra(
+                entry.min.is_some() || entry.max.is_some(),
+                "a hold gate takes only `packages`",
+            )?;
             if packages.is_empty() {
                 return Err(policy_fail(label, "`packages` must name at least one glob"));
             }

@@ -64,6 +64,12 @@ pub enum GateKind {
         /// Package-name globs.
         packages: Vec<String>,
     },
+    /// A CEL-subset boolean expression over the plan context (M12 step
+    /// 2, ADR-0069): `releases`, `packages`, `now`.
+    Cel {
+        /// The expression text (validated at config resolve).
+        expr: String,
+    },
 }
 
 impl GateKind {
@@ -74,6 +80,7 @@ impl GateKind {
             Self::MinBump { .. } => "min-bump",
             Self::MaxBump { .. } => "max-bump",
             Self::Hold { .. } => "hold",
+            Self::Cel { .. } => "cel",
         }
     }
 
@@ -81,7 +88,7 @@ impl GateKind {
     /// which is workspace-wide).
     fn packages(&self) -> Option<&[String]> {
         match self {
-            Self::Freeze { .. } => None,
+            Self::Freeze { .. } | Self::Cel { .. } => None,
             Self::MinBump { packages, .. }
             | Self::MaxBump { packages, .. }
             | Self::Hold { packages } => Some(packages),
@@ -153,6 +160,7 @@ fn evaluate_one(
 ) -> GateVerdict {
     let (passed, subjects, detail) = match &gate.kind {
         GateKind::Freeze { start, end } => freeze_verdict(*start, *end, releases, now_unix),
+        GateKind::Cel { expr } => cel_verdict(expr, workspace_packages, releases, now_unix),
         _ => selection_verdict(gate, workspace_packages, releases),
     };
     GateVerdict {
@@ -202,6 +210,90 @@ fn freeze_verdict(
         format!("the freeze window ended {}", format_rfc3339_utc(end))
     };
     (true, Vec::new(), detail)
+}
+
+/// The `cel` gate: a boolean expression over the plan context.
+/// Fail-closed: a non-boolean result, a syntax error or an evaluation
+/// error fails the gate with the reason in the detail.
+fn cel_verdict(
+    expr: &str,
+    workspace_packages: &[&str],
+    releases: &[PlanRelease],
+    now_unix: u64,
+) -> (bool, Vec<String>, String) {
+    let context = cel_context(workspace_packages, releases, now_unix);
+    match crate::cel::evaluate(expr, &context) {
+        Ok(crate::cel::Value::Bool(true)) => (
+            true,
+            Vec::new(),
+            format!("expression `{expr}` evaluated true"),
+        ),
+        Ok(crate::cel::Value::Bool(false)) => (
+            false,
+            releases.iter().map(|r| r.package.clone()).collect(),
+            format!("expression `{expr}` evaluated false"),
+        ),
+        Ok(other) => (
+            false,
+            Vec::new(),
+            format!("expression `{expr}` is not a boolean (got {other:?})"),
+        ),
+        Err(error) => (
+            false,
+            Vec::new(),
+            format!("expression `{expr}` failed to evaluate: {error}"),
+        ),
+    }
+}
+
+/// The variable map a `cel` gate reads: the clock input (`now`), the
+/// workspace package names (`packages`) and the pending releases
+/// (`releases`: `package`, `from`, `to`, `bump`, `bump_level`).
+fn cel_context(
+    workspace_packages: &[&str],
+    releases: &[PlanRelease],
+    now_unix: u64,
+) -> std::collections::BTreeMap<String, crate::cel::Value> {
+    use crate::cel::Value;
+    let mut context = std::collections::BTreeMap::new();
+    context.insert(
+        "now".to_owned(),
+        Value::Int(i64::try_from(now_unix).unwrap_or(i64::MAX)),
+    );
+    context.insert(
+        "packages".to_owned(),
+        Value::List(
+            workspace_packages
+                .iter()
+                .map(|name| Value::Str((*name).to_owned()))
+                .collect(),
+        ),
+    );
+    let rows: Vec<Value> = releases
+        .iter()
+        .map(|release| {
+            let mut row = std::collections::BTreeMap::new();
+            row.insert("package".to_owned(), Value::Str(release.package.clone()));
+            row.insert("from".to_owned(), Value::Str(release.from.clone()));
+            row.insert("to".to_owned(), Value::Str(release.to.clone()));
+            row.insert(
+                "bump".to_owned(),
+                Value::Str(bump_name(release.bump).to_owned()),
+            );
+            row.insert(
+                "bump_level".to_owned(),
+                Value::Int(match release.bump {
+                    Bump::None => 0,
+                    Bump::Patch => 1,
+                    Bump::Minor => 2,
+                    Bump::Major => 3,
+                }),
+            );
+            Value::Map(row)
+        })
+        .collect();
+    context.insert("releases".to_owned(), Value::List(rows));
+    context
 }
 
 /// The selector gates (`min-bump`, `max-bump`, `hold`): validate every
@@ -260,7 +352,9 @@ fn selection_verdict(
             );
             (false, subjects, detail)
         }
-        GateKind::Freeze { .. } => (true, Vec::new(), "no condition".to_owned()),
+        GateKind::Freeze { .. } | GateKind::Cel { .. } => {
+            (true, Vec::new(), "no condition".to_owned())
+        }
     }
 }
 
@@ -695,5 +789,84 @@ mod tests {
         };
         let report = evaluate(&[empty_hold], &["core"], &[release], 0);
         assert!(!report.passed, "a selector-less hold gate fails closed");
+    }
+
+    #[test]
+    fn a_cel_gate_evaluates_the_plan_context_and_fails_closed() {
+        let release = |package: &str, bump: Bump| PlanRelease {
+            package: package.to_owned(),
+            ecosystem: "cargo".to_owned(),
+            from: "1.0.0".to_owned(),
+            to: "2.0.0".to_owned(),
+            bump,
+            tag: format!("{package}-v2.0.0"),
+            reasons: Vec::new(),
+            changelog: None,
+            publish: None,
+        };
+        let gate = |expr: &str| PolicyGate {
+            id: "custom".to_owned(),
+            kind: GateKind::Cel {
+                expr: expr.to_owned(),
+            },
+        };
+        let releases = [release("core", Bump::Minor), release("app", Bump::Patch)];
+        let names = ["core", "app"];
+        assert!(
+            evaluate(
+                &[gate("releases.exists(r, r.bump == \"minor\")")],
+                &names,
+                &releases,
+                0
+            )
+            .passed
+        );
+        assert!(
+            !evaluate(
+                &[gate("releases.all(r, r.bump == \"major\")")],
+                &names,
+                &releases,
+                0
+            )
+            .passed
+        );
+        assert!(
+            evaluate(
+                &[gate(
+                    "packages.size() == 2 && now > ts(\"2027-01-01T00:00:00Z\")"
+                )],
+                &names,
+                &releases,
+                1_800_000_000
+            )
+            .passed
+        );
+        assert!(
+            !evaluate(
+                &[gate("now < ts(\"1970-01-01T00:00:01Z\")")],
+                &names,
+                &releases,
+                5
+            )
+            .passed
+        );
+        let not_a_bool = evaluate(&[gate("1 + 1")], &names, &releases, 0);
+        assert!(!not_a_bool.passed, "a non-boolean expression fails closed");
+        assert!(
+            not_a_bool
+                .gates
+                .first()
+                .is_some_and(|g| g.detail.contains("not a boolean")),
+            "{not_a_bool:?}"
+        );
+        let broken = evaluate(&[gate("releases.exists(")], &names, &releases, 0);
+        assert!(!broken.passed, "a syntax error fails closed");
+        assert!(
+            broken
+                .gates
+                .first()
+                .is_some_and(|g| g.detail.contains("failed to evaluate")),
+            "{broken:?}"
+        );
     }
 }

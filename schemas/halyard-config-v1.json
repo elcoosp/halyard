@@ -377,6 +377,13 @@
             "null"
           ]
         },
+        "expr": {
+          "description": "The boolean expression (`cel`, M12 step 2, ADR-0069).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "id": {
           "description": "Stable gate id (required, unique across entries).",
           "type": [
@@ -393,7 +400,7 @@
               "type": "null"
             }
           ],
-          "description": "Gate kind: `freeze` | `min-bump` | `max-bump` | `hold`."
+          "description": "Gate kind: `freeze` | `min-bump` | `max-bump` | `hold` | `cel`."
         },
         "max": {
           "anyOf": [
@@ -455,6 +462,11 @@
         {
           "const": "hold",
           "description": "Selected packages must not release.",
+          "type": "string"
+        },
+        {
+          "const": "cel",
+          "description": "A CEL-subset boolean expression over the plan context.",
           "type": "string"
         }
       ]

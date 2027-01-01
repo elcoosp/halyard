@@ -4283,3 +4283,29 @@ Status values: `not started` / `partial` / `done` / `blocked`.
   century leap rule) closed with two RFC 3339 negative cases. All ten
   mutations were caught by the new tests except those two, which the
   added cases now kill.
+
+### 2027-01-01 — M12 step 2: CEL-subset expression gates (ADR-0069)
+
+- **The evaluator (`halyard_core::cel`).** A lexer, a precedence-climbing
+  parser and a pure evaluator over bool/int/string/list/map values: the
+  boolean connectives, comparisons, `in`, int/string `+`/`-`, literals
+  (including list and map), field access, the free `ts("…")` function
+  over the step-1 RFC 3339 parser, the string methods (`startsWith`,
+  `endsWith`, `contains`, `size`, `matches` through the shared glob
+  grammar) and the list/map methods plus the `exists`/`all` quantifiers.
+  No I/O, no clock, no randomness — an expression is a pure function of
+  the variable map.
+- **The gate (`kind = "cel"`, `expr`).** One required expression over
+  `now` (Unix seconds), `packages` and `releases` (`package`, `from`,
+  `to`, `bump`, `bump_level` 0–3); the config refuses a missing,
+  unparseable or field-mixed entry (`E-CFG-POLICY`, the schema
+  regenerated with `expr` and `cel`); a syntax error, type mismatch or
+  non-boolean result fails the gate closed with the reason in the
+  detail. `halyard check --gates` renders it through the same three
+  formats and exit code.
+- **Tests.** 4 evaluator unit tests (21 expressions incl. 11 failure
+  cases), 1 policy test (cel verdicts incl. non-boolean and syntax-error
+  fail-closed), 5 config resolve tests, 1 CLI e2e (passing and failing
+  cel gate over a real pending plan).
+- **Still open, recorded.** Required checks, CODEOWNERS approval and the
+  vulnerability scan stay the network-bound M12 items.

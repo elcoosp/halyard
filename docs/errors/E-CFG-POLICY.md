@@ -14,7 +14,7 @@ pending plan (AGENTS.md M12 step 1: release gates as code).
 - the `id` is missing, empty, carries whitespace, or repeats an earlier
   gate's `id`;
 - the `kind` is missing or is not one of `freeze`, `min-bump`,
-  `max-bump`, `hold`;
+  `max-bump`, `hold`, `cel`;
 - a `freeze` gate has a `start` or `end` that is not a strict RFC 3339
   UTC timestamp (`YYYY-MM-DDTHH:MM:SSZ`), has `start >= end`, or carries
   `packages`/`min`/`max` (a freeze is workspace-wide, half-open
@@ -26,7 +26,9 @@ pending plan (AGENTS.md M12 step 1: release gates as code).
   `start`/`end`/`min`, or sets `max = "major"` (a ceiling of major can
   never fail);
 - a `hold` gate lacks `packages`, or carries `start`/`end`/`min`/`max`;
-- any `packages` entry is an empty string.
+- any `packages` entry is an empty string;
+- a `cel` gate lacks `expr`, carries another kind's fields, or its
+  `expr` does not parse as the CEL subset (ADR-0069).
 
 ## Fix
 
@@ -49,6 +51,11 @@ min = "minor"
 id = "pinned"
 kind = "hold"
 packages = ["pinned-*"]
+
+[[policy]]
+id = "core-minor-anywhere"
+kind = "cel"
+expr = 'releases.exists(r, r.package.startsWith("core-") && r.bump_level >= 2)'
 ```
 
 ## Command

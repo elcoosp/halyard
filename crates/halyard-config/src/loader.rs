@@ -85,7 +85,9 @@ fn section_keys(path: &str) -> Option<&'static [&'static str]> {
         // M8 ADR-0062: the `[[generic]]` array-of-tables elements.
         "generic.element" => Some(&["name", "file", "pattern"]),
         // M12 step 1, ADR-0068: the `[[policy]]` release-gate elements.
-        "policy.element" => Some(&["id", "kind", "start", "end", "packages", "min", "max"]),
+        "policy.element" => Some(&[
+            "id", "kind", "start", "end", "packages", "min", "max", "expr",
+        ]),
         // `package` / `link` / `generic` are array-of-tables: their
         // elements are validated against the `<path>.element` keys
         // instead.

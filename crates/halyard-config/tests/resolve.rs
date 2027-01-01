@@ -1290,3 +1290,109 @@ max = "major"
         "the reason names the vacuity: {error}"
     );
 }
+
+// ---------------------------------------------------------------------------
+// M12 step 2 (ADR-0069): the `cel` gate — a CEL-subset expression
+// validated at resolve, its kind-specific field rules.
+// ---------------------------------------------------------------------------
+
+#[test]
+fn a_cel_gate_resolves_its_expression() -> Result<(), Box<dyn Error>> {
+    let src = r#"
+[[policy]]
+id = "only-minor"
+kind = "cel"
+expr = 'releases.exists(r, r.bump == "minor")'
+"#;
+    let resolved = resolve(&[Layer::Defaults, Layer::File(policy_config(src)?)])?;
+    let gate = resolved.policy_gates.first().ok_or("one gate")?;
+    assert_eq!(gate.id, "only-minor");
+    assert!(
+        matches!(&gate.kind, halyard_core::policy::GateKind::Cel { expr }
+            if expr == "releases.exists(r, r.bump == \"minor\")"),
+        "the expression rides the gate: {:?}",
+        gate.kind
+    );
+    Ok(())
+}
+
+#[test]
+fn a_cel_gate_without_an_expression_refuses() {
+    let src = r#"
+[[policy]]
+id = "only-minor"
+kind = "cel"
+"#;
+    let error = resolve(&[
+        Layer::Defaults,
+        Layer::File(policy_config(src).expect("parses")),
+    ])
+    .expect_err("an expression-less cel gate refuses");
+    assert_eq!(error.code(), "E-CFG-POLICY");
+    assert!(
+        error.to_string().contains("`expr` is required"),
+        "the reason names the missing field: {error}"
+    );
+}
+
+#[test]
+fn a_cel_gate_with_an_unparseable_expression_refuses() {
+    let src = r#"
+[[policy]]
+id = "only-minor"
+kind = "cel"
+expr = "releases.exists(r,"
+"#;
+    let error = resolve(&[
+        Layer::Defaults,
+        Layer::File(policy_config(src).expect("parses")),
+    ])
+    .expect_err("a broken expression refuses");
+    assert_eq!(error.code(), "E-CFG-POLICY");
+    assert!(
+        error.to_string().contains("does not parse"),
+        "the reason names the parse failure: {error}"
+    );
+}
+
+#[test]
+fn a_cel_gate_with_packages_refuses() {
+    let src = r#"
+[[policy]]
+id = "only-minor"
+kind = "cel"
+expr = "true"
+packages = ["core-*"]
+"#;
+    let error = resolve(&[
+        Layer::Defaults,
+        Layer::File(policy_config(src).expect("parses")),
+    ])
+    .expect_err("a cel gate with a selector refuses");
+    assert_eq!(error.code(), "E-CFG-POLICY");
+    assert!(
+        error.to_string().contains("takes only `expr`"),
+        "the reason names the kind's fields: {error}"
+    );
+}
+
+#[test]
+fn a_hold_gate_with_an_expression_refuses() {
+    let src = r#"
+[[policy]]
+id = "pinned"
+kind = "hold"
+packages = ["pinned-*"]
+expr = "true"
+"#;
+    let error = resolve(&[
+        Layer::Defaults,
+        Layer::File(policy_config(src).expect("parses")),
+    ])
+    .expect_err("a hold gate with an expression refuses");
+    assert_eq!(error.code(), "E-CFG-POLICY");
+    assert!(
+        error.to_string().contains("takes only `packages`"),
+        "the reason names the kind's fields: {error}"
+    );
+}
