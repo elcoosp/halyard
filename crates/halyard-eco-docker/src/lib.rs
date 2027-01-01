@@ -44,6 +44,7 @@ use semver::Version;
 
 pub mod edit;
 pub mod grammar;
+pub mod publish;
 
 /// The OCI annotations key the version rides (the Image Spec's
 /// annotations table: *"version of the packaged software"*).
@@ -282,6 +283,16 @@ fn row(manifest_path: &str, file: &grammar::Dockerfile) -> Result<RawPackage, Di
         });
         (None, None)
     };
+    // ADR-0063 continued: the `docker build` / `docker push` argv arm
+    // exists, so a row whose identity names a valid Docker repository
+    // and whose canonical version is a valid Docker tag is publishable;
+    // an image name outside the repository grammar (for example an
+    // uppercase OCI title) stays unpublishable — the probe never sends
+    // an invalid name.
+    let publishable = publish::is_docker_repository_name(&name)
+        && version
+            .as_ref()
+            .is_some_and(|v| publish::is_docker_tag(&v.to_string()));
     Ok(RawPackage {
         name,
         ecosystem: Ecosystem::Docker,
@@ -289,10 +300,7 @@ fn row(manifest_path: &str, file: &grammar::Dockerfile) -> Result<RawPackage, Di
         manifest: manifest_path.to_owned(),
         version,
         version_source: RawVersionSource::Local,
-        // ADR-0063 D5: no docker publish argv arm exists (building and
-        // pushing an image spawns the local daemon) — the row versions
-        // and tags, and the publish engine records the disabled shape.
-        publishable: false,
+        publishable,
         deps: Vec::new(),
         tag_template: None,
         changelog: None,

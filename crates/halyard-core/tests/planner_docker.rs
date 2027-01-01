@@ -1,12 +1,12 @@
 //! The `Docker` planning contract (M8, the §17 **`Docker image tags`**
 //! cell — ADR-0063): a docker package with a canonical OCI version label
 //! plans a normal release row whose publish decision carries the
-//! engine's **disabled shape** — `registry: "docker.io"` (the
-//! documented default registry host: an unqualified `docker pull debian`
-//! resolves to `docker.io/library/debian:latest`) with `enabled: false`
-//! (the adapter discovers `publishable = false` until a
-//! `docker build`/`docker push` argv grammar exists), and the plan's
-//! edit set aims the version patch at the label's own-value site.
+//! enabled shape — `registry: "docker.io"` (the documented default
+//! registry host: an unqualified `docker pull debian` resolves to
+//! `docker.io/library/debian:latest`) with `enabled: true` (the
+//! `docker build`/`docker push` argv arm exists, ADR-0063 continued),
+//! and the plan's edit set aims the version patch at the label's
+//! own-value site.
 //!
 //! The fixtures mirror `planner_rubygems.rs`: synthetic snapshots
 //! planned through the pure `plan()` — this file pins the planner half
@@ -54,8 +54,8 @@ fn commit(suffix: u8, kind: &str) -> Option<RelevantCommit> {
 
 /// Registers one manifest-versioned docker package (the shape the docker
 /// adapter emits for a canonical OCI version label: local source, an
-/// edit site on the label's value span, `publishable = false` —
-/// ADR-0063's disabled publish posture).
+/// edit site on the label's value span, `publishable = true` — the
+/// docker build/push argv arm exists, ADR-0063 continued).
 fn push_docker_pkg(ws: &mut Workspace, name: &str, version: &str) -> Option<PkgId> {
     let pkg = Package {
         id: PkgId::FIRST,
@@ -65,7 +65,7 @@ fn push_docker_pkg(ws: &mut Workspace, name: &str, version: &str) -> Option<PkgI
         manifest: RelPath::new("images/app/Dockerfile")?,
         version: Some(Version::parse(version).ok()?),
         version_source: VersionSource::Local,
-        publishable: false,
+        publishable: true,
         deps: Vec::new(),
         // The group default (`{name}-v{version}`) — the docker adapter
         // invents no image-specific tag shape.
@@ -149,13 +149,12 @@ fn cfg() -> PlanConfig {
 }
 
 /// A canonical docker package plans a normal release row with the
-/// engine's disabled publish shape: `registry` names the documented
-/// default registry host (docker.io), `enabled` is false (the adapter's
-/// `publishable = false` posture — no `docker build`/`docker push` argv
-/// arm exists yet, ADR-0063), and the edit set aims the version patch at
-/// the OCI version label's own-value site.
+/// enabled publish shape: `registry` names the documented default
+/// registry host (docker.io), `enabled` is true (the `docker build`/
+/// `docker push` argv arm exists, ADR-0063 continued), and the edit set
+/// aims the version patch at the OCI version label's own-value site.
 #[test]
-fn a_docker_row_plans_with_the_disabled_publish_shape() -> Result<(), Box<dyn std::error::Error>> {
+fn a_docker_row_plans_with_the_enabled_publish_shape() -> Result<(), Box<dyn std::error::Error>> {
     let mut ws = Workspace::new();
     let app = push_docker_pkg(&mut ws, "app", "1.0.0").expect("fixture package");
     let commits = vec![commit(1, "feat").expect("fixture commit")];
@@ -172,8 +171,8 @@ fn a_docker_row_plans_with_the_disabled_publish_shape() -> Result<(), Box<dyn st
         "the documented default registry host"
     );
     assert!(
-        !publish.enabled,
-        "the disabled shape: no docker build/push argv arm exists yet"
+        publish.enabled,
+        "the docker build/push argv arm exists — the publish decision is enabled"
     );
     assert!(publish.access.is_none() && publish.provenance.is_none());
     // The edit set: the version patch aims at the label's own site and

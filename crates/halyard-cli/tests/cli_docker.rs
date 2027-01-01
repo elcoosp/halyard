@@ -1,11 +1,11 @@
 //! CLI e2e over the M8 `Docker image tags` cell (ADR-0063): a
 //! repository whose only package is a root `Dockerfile` carrying the
-//! OCI-documented version annotation. The plan row carries the engine's
-//! **disabled publish shape** (`publish.registry = "docker.io"` — the
-//! documented default registry host — with `enabled: false` until a
-//! `docker build`/`docker push` argv grammar exists), the edit set aims
-//! the version patch at the label's value span, and the release row's
-//! `ecosystem` is the `docker` label the plan contract resolves.
+//! OCI-documented version annotation. The plan row carries the publish
+//! decision (`publish.registry = "docker.io"` — the documented default
+//! registry host — disabled here because the fixture config leaves
+//! publishing off, the default), the edit set aims the version patch at
+//! the label's value span, and the release row's `ecosystem` is the
+//! `docker` label the plan contract resolves.
 
 use std::process::Command;
 
@@ -70,9 +70,10 @@ fn halyard(
 /// The plan over a Dockerfile-only repository: the docker release row
 /// exists (the walk feeds the Dockerfile through discovery), the
 /// ecosystem label is `docker`, the tag rides the single-package
-/// default, and the publish decision carries the engine's **disabled
-/// shape** (the documented default registry host `docker.io`, `enabled`
-/// false until an argv arm lands).
+/// default, and the publish decision names the documented default
+/// registry host `docker.io` (disabled in this fixture: the config
+/// leaves publishing off — the `docker build`/`docker push` arm and its
+/// dry forecast are pinned in `cli_publish.rs`).
 #[test]
 fn a_dockerfile_repository_plans_end_to_end() -> Result<(), BoxError> {
     let fx = build_docker_workspace("docker-plan")?;
@@ -118,7 +119,7 @@ fn a_dockerfile_repository_plans_end_to_end() -> Result<(), BoxError> {
     assert_eq!(
         publish.get("enabled").and_then(serde_json::Value::as_bool),
         Some(false),
-        "the disabled shape until an argv arm lands: {text}"
+        "publishing is off in this fixture config: {text}"
     );
     // The edit set: the version patch aims at the Dockerfile's label.
     let edits = value
@@ -153,12 +154,9 @@ fn planning_never_mutates_the_dockerfile() -> Result<(), BoxError> {
     Ok(())
 }
 
-/// The dry forecast for a docker repository: zero publish targets, the
-/// release recorded as a `publish_disabled` skip (the row's publish
-/// decision carries the engine's disabled shape — `registry` names the
-/// documented default registry host `docker.io`, `enabled` is false
-/// until a `docker build`/`docker push` argv grammar lands), and a
-/// successful offline run.
+/// The dry forecast for a docker repository with publishing off in the
+/// config: zero publish targets, the release recorded as a
+/// `publish_disabled` skip, and a successful offline run.
 #[test]
 fn publish_dry_records_disabled_for_a_docker_repository() -> Result<(), BoxError> {
     let fx = build_docker_workspace("docker-publish")?;

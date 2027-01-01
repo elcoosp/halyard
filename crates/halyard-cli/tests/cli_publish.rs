@@ -1945,3 +1945,82 @@ fn publish_dry_registers_the_rubygems_auth_variable() -> Result<(), BoxError> {
     assert!(text.contains("E-PUB-AUTH"), "{text}");
     Ok(())
 }
+
+// ---------------------------------------------------------------------------
+// M8 (ADR-0063 continued): the Docker cell's publish arm — the
+// documented two-step flow `docker build -t <image> .` then `docker
+// push <image>`. `docker push` has no documented dry form, so the dry
+// forecast runs the build half through the PATH shim and never pushes.
+// ---------------------------------------------------------------------------
+
+fn build_docker_publish_workspace(label: &str) -> Result<GitFixture, BoxError> {
+    let dir = fixture_dir(label)?;
+    let mut fx = GitFixture::init_in(&dir)?;
+    fx.commit_with(&CommitSpec::files(
+        vec![
+            (
+                "Dockerfile".to_owned(),
+                concat!(
+                    "# syntax=docker/dockerfile:1\n",
+                    "FROM alpine:3.20\n",
+                    "LABEL org.opencontainers.image.title=\"squid-image\"\n",
+                    "LABEL org.opencontainers.image.version=\"1.0.0\"\n",
+                    "CMD [\"/app/squid\"]\n",
+                )
+                .to_owned(),
+            ),
+            (
+                "halyard.toml".to_owned(),
+                "[publish]\nenabled = true\n".to_owned(),
+            ),
+        ],
+        "chore: scaffold docker repository",
+    ))?;
+    fx.commit_with(&CommitSpec::files(
+        vec![("README.md".to_owned(), "the image changes\n".to_owned())],
+        "feat: the image changes",
+    ))?;
+    Ok(fx)
+}
+
+#[test]
+fn publish_dry_forecasts_for_a_docker_workspace() -> Result<(), BoxError> {
+    let fx = build_docker_publish_workspace("docker-publish-dry")?;
+    let shim = {
+        let dir = fixture_dir("docker-publish-dry-shim")?;
+        write_shim(&dir, "docker")?;
+        dir
+    };
+    let log = fixture_dir("docker-publish-dry-log")?.join("argv.log");
+    let (out, text) = halyard_env(
+        fx.root(),
+        &["publish", "--dry", "--format", "json"],
+        Some(&shim),
+        Some(&log),
+    )?;
+    assert!(
+        out.status.success(),
+        "the docker forecast succeeded: {text}"
+    );
+    let value: serde_json::Value = serde_json::from_str(
+        text.trim_start_matches(char::is_whitespace)
+            .trim_start_matches(|c: char| c != '{'),
+    )
+    .map_err(|e| format!("the report is JSON: {e}\n{text}"))?;
+    assert_eq!(
+        value.get("targets").and_then(serde_json::Value::as_u64),
+        Some(1),
+        "the docker target forecasts: {text}"
+    );
+    let recorded = std::fs::read_to_string(&log).unwrap_or_default();
+    assert!(recorded.contains("build"), "the build argv ran: {recorded}");
+    assert!(
+        recorded.contains("docker.io/squid-image:1.1.0"),
+        "the build tags the plan registry reference: {recorded}"
+    );
+    assert!(
+        !recorded.contains("push"),
+        "the push never runs in a forecast: {recorded}"
+    );
+    Ok(())
+}

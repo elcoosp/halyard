@@ -20,7 +20,9 @@ use halyard_publish::{
     AuthOutcome, PublishAuth, PublishEffect, PublishError, PublishTarget, TargetRouter,
     scrub_secrets,
 };
-use halyard_registry::{CratesIo, MavenCentral, Npm, Nuget, PyPi, RegistrySleeper, RubyGems};
+use halyard_registry::{
+    CratesIo, DockerHub, MavenCentral, Npm, Nuget, PyPi, RegistrySleeper, RubyGems,
+};
 
 /// The production spawn effect: `dry` selects the tool's documented
 /// dry form (`cargo publish --dry-run --offline` / `pnpm publish
@@ -150,6 +152,35 @@ impl SpawnPublishEffect {
                     vec![("mvn", halyard_eco_maven::mvn_deploy_args(self.dry))]
                 }
             }
+            // Docker image tags (ADR-0063 continued): the documented
+            // two-step flow — `docker build -t <image> [-f <manifest>] .`
+            // (the buildx build usage, the `-t/--tag` identifier and the
+            // `-f/--file` variant name) then `docker push <image>` (the
+            // image push reference). The push has **no documented dry
+            // form**, so the dry forecast runs the build half only (no
+            // flag invented, ADR-0033). Credentials are managed by
+            // `docker login` — no documented env-var grammar exists, so
+            // the auth seam adds nothing (the tool's own store governs).
+            "docker" => {
+                let image = halyard_eco_docker::publish::image_reference(
+                    &target.registry,
+                    &target.package,
+                    &target.version,
+                );
+                let manifest = target
+                    .manifest
+                    .rsplit('/')
+                    .next()
+                    .unwrap_or(&target.manifest);
+                let dockerfile = (manifest != "Dockerfile").then_some(manifest);
+                let build = halyard_eco_docker::publish::docker_build_args(&image, dockerfile, ".");
+                if self.dry {
+                    vec![("docker", build)]
+                } else {
+                    let push = halyard_eco_docker::publish::docker_push_args(&image);
+                    vec![("docker", build), ("docker", push)]
+                }
+            }
             // The documented two-step flow (ADR-0059 continued, the
             // VERIFIED grammar in `docs/research/nuget-grammars.md`
             // §11): bare `dotnet pack` (the quickstart's own command —
@@ -184,8 +215,8 @@ impl SpawnPublishEffect {
                     ecosystem: target.ecosystem.clone(),
                     message: format!(
                         "no publish tool grammar for ecosystem {other:?} — the adapter tables \
-                         cover cargo, npm, pypi, nuget, rubygems and maven/gradle (§13.4); \
-                         extending one is an ADR"
+                         cover cargo, npm, pypi, nuget, rubygems, maven/gradle and docker \
+                         (§13.4); extending one is an ADR"
                     ),
                     retryable: false,
                 });
@@ -328,6 +359,13 @@ pub fn publish_router(
         .with(
             "rubygems.org",
             Arc::new(RubyGems::new(Arc::clone(&transport))),
+        )
+        // The Docker Hub probe arm (ADR-0063 continued): the plan
+        // contract's `docker.io` registry name routes to the Hub API
+        // 2-beta repository-tag check.
+        .with(
+            "docker.io",
+            Arc::new(DockerHub::new(Arc::clone(&transport))),
         );
     // Distinct target registry names, sorted (I3): the resolution reads
     // local files only, so the iteration order cannot change outcomes —
@@ -346,6 +384,7 @@ pub fn publish_router(
             || name == "pypi"
             || name == "nuget.org"
             || name == "rubygems.org"
+            || name == "docker.io"
             || name == "maven-central"
         {
             continue;

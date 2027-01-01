@@ -19,7 +19,7 @@ use std::time::Duration;
 
 use halyard_forge::transport::{HttpRequest, HttpResponse, MemoryTransport};
 use halyard_registry::{
-    CratesIo, MavenCentral, Npm, Nuget, PyPi, Registry, RegistrySleeper, RubyGems,
+    CratesIo, DockerHub, MavenCentral, Npm, Nuget, PyPi, Registry, RegistrySleeper, RubyGems,
     VisibilityPolicy, wait_until_visible,
 };
 
@@ -413,6 +413,68 @@ fn rubygems_probe_invalid_names_never_reach_the_wire() {
     assert!(registry.published("", "1.0.0").is_err());
     assert!(registry.published("has space", "1.0.0").is_err());
     assert!(registry.published("rack/bad", "1.0.0").is_err());
+}
+
+#[test]
+fn docker_hub_probe_hits_the_documented_namespace_tag_endpoint() -> Result<(), BoxError> {
+    let transport = MemoryTransport::new();
+    transport.enqueue(response(200, ""));
+    let registry = DockerHub::new(Arc::new(transport.clone()));
+    assert!(registry.published("library/hello-world", "latest")?);
+    let sent: &[HttpRequest] = &transport.sent();
+    let sent = sent.first().ok_or("the probe sent one request")?;
+    assert_eq!(sent.method, "HEAD");
+    assert_eq!(
+        sent.url,
+        "https://hub.docker.com/v2/namespaces/library/repositories/hello-world/tags/latest"
+    );
+    Ok(())
+}
+
+#[test]
+fn docker_hub_probe_resolves_an_unqualified_name_to_library() -> Result<(), BoxError> {
+    let transport = MemoryTransport::new();
+    transport.enqueue(response(200, ""));
+    let registry = DockerHub::new(Arc::new(transport.clone()));
+    assert!(registry.published("api.dev", "1.1.0")?);
+    let sent: &[HttpRequest] = &transport.sent();
+    let sent = sent.first().ok_or("the probe sent one request")?;
+    assert_eq!(
+        sent.url,
+        "https://hub.docker.com/v2/namespaces/library/repositories/api.dev/tags/1.1.0"
+    );
+    Ok(())
+}
+
+#[test]
+fn docker_hub_probe_404_means_not_published() -> Result<(), BoxError> {
+    let transport = MemoryTransport::new();
+    transport.enqueue(response(404, ""));
+    let registry = DockerHub::new(Arc::new(transport));
+    assert!(!registry.published("library/hello-world", "99.99.99")?);
+    Ok(())
+}
+
+#[test]
+fn docker_hub_probe_refuses_other_statuses_fail_closed() {
+    let transport = MemoryTransport::new();
+    transport.enqueue(response(429, ""));
+    let registry = DockerHub::new(Arc::new(transport));
+    let error = registry
+        .published("library/hello-world", "latest")
+        .expect_err("a 429 refuses");
+    assert_eq!(error.code(), "E-REG-PROTOCOL", "{error}");
+}
+
+#[test]
+fn docker_hub_probe_invalid_names_never_reach_the_wire() {
+    let transport = MemoryTransport::new();
+    let registry = DockerHub::new(Arc::new(transport.clone()));
+    assert!(registry.published("", "1.0.0").is_err());
+    assert!(registry.published("Upper/Case", "1.0.0").is_err());
+    assert!(registry.published("a/b/c", "1.0.0").is_err());
+    assert!(registry.published("api", "1.0.0+build").is_err());
+    assert_eq!(transport.sent().len(), 0, "no request reaches the wire");
 }
 
 #[test]

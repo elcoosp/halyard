@@ -549,6 +549,146 @@ impl Registry for RubyGems {
     }
 }
 
+/// The Docker Hub tag client (the `Docker image tags` cell's probe arm,
+/// ADR-0063 continued): one HEAD per probe over the documented Docker
+/// Hub API 2-beta route
+/// `HEAD https://hub.docker.com/v2/namespaces/{namespace}/repositories/{repository}/tags/{tag}`
+/// (*"Check repository tag"*; verified live: `library/hello-world:latest`
+/// answers 200, a missing tag answers 404). An unqualified image name
+/// resolves to the `library` namespace (the documented `docker.io/library`
+/// default for unqualified names). The contract mirrors [`Nuget`]:
+/// `404` => not published, `200` => published, everything else fail-closed
+/// (`E-REG-*`).
+pub struct DockerHub {
+    transport: Arc<dyn HttpTransport>,
+    registry_base: String,
+}
+
+impl DockerHub {
+    /// A client over `transport` probing the real Docker Hub API.
+    #[must_use]
+    pub fn new(transport: Arc<dyn HttpTransport>) -> Self {
+        Self::with_registry_base(transport, "https://hub.docker.com")
+    }
+
+    /// A client probing a different API base (contract tests).
+    #[must_use]
+    pub fn with_registry_base(transport: Arc<dyn HttpTransport>, registry_base: &str) -> Self {
+        Self {
+            transport,
+            registry_base: registry_base.trim_end_matches('/').to_owned(),
+        }
+    }
+
+    /// The tag endpoint URL of `name` at `version`.
+    ///
+    /// # Errors
+    ///
+    /// [`RegistryError::Name`] when `name` is not a valid Docker
+    /// repository name, carries more than one `/` (the Hub path is
+    /// `namespace/repository`), or `version` is not a valid Docker tag.
+    pub fn probe_url(&self, name: &str, version: &str) -> Result<String, RegistryError> {
+        let (namespace, repository) = split_docker_repository(name)?;
+        if !valid_docker_tag(version) {
+            return Err(RegistryError::Name {
+                message: format!(
+                    "{version:?} is not a valid Docker tag (up to 128 characters from [A-Za-z0-9_.-], not starting with '.' or '-') — the probe never sends an invalid tag"
+                ),
+            });
+        }
+        let base = self.registry_base.as_str();
+        Ok(format!(
+            "{base}/v2/namespaces/{namespace}/repositories/{repository}/tags/{version}"
+        ))
+    }
+}
+
+impl Registry for DockerHub {
+    fn published(&self, name: &str, version: &str) -> Result<bool, RegistryError> {
+        let url = self.probe_url(name, version)?;
+        let response = self.transport.execute(HttpRequest {
+            method: "HEAD",
+            url,
+            headers: Vec::new(),
+            body: None,
+        })?;
+        if response.status == 404 {
+            return Ok(false);
+        }
+        if response.status != 200 {
+            return Err(RegistryError::Protocol {
+                message: format!(
+                    "the Docker Hub API answered {} for {name}:{version} (expected 200 or 404)",
+                    response.status
+                ),
+            });
+        }
+        Ok(true)
+    }
+}
+
+/// Splits a Docker repository name into the Hub's `(namespace,
+/// repository)`: an unqualified name resolves to the `library` namespace
+/// (the documented default), a qualified name must be exactly
+/// `namespace/repository`.
+fn split_docker_repository(name: &str) -> Result<(&str, &str), RegistryError> {
+    if !valid_docker_repository(name) {
+        return Err(RegistryError::Name {
+            message: format!(
+                "{name:?} is not a valid Docker repository name ('/'-separated components of lowercase ASCII letters, digits, '.', '_' and '-') — the probe never sends an invalid name"
+            ),
+        });
+    }
+    match name.split_once('/') {
+        None => Ok(("library", name)),
+        Some((namespace, repository)) => {
+            if repository.contains('/') {
+                return Err(RegistryError::Name {
+                    message: format!(
+                        "{name:?} carries more than one '/' — the Docker Hub path is namespace/repository"
+                    ),
+                });
+            }
+            Ok((namespace, repository))
+        }
+    }
+}
+
+/// The Docker repository-name grammar.
+fn valid_docker_repository(name: &str) -> bool {
+    !name.is_empty()
+        && name.matches('/').count() <= 1
+        && name.split('/').all(|component| {
+            !component.is_empty()
+                && component.len() <= 255
+                && component
+                    .chars()
+                    .next()
+                    .is_some_and(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
+                && component
+                    .chars()
+                    .last()
+                    .is_some_and(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
+                && component.chars().all(|c| {
+                    c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '.' | '_' | '-')
+                })
+                && !component.contains("..")
+        })
+}
+
+/// The Docker tag grammar.
+fn valid_docker_tag(version: &str) -> bool {
+    !version.is_empty()
+        && version.len() <= 128
+        && version
+            .chars()
+            .next()
+            .is_some_and(|c| c.is_ascii_alphanumeric() || c == '_')
+        && version
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-'))
+}
+
 /// Gem-name validation: ASCII letters/digits plus `.`, `_`, `-` (the
 /// `RubyGems` name grammar), no whitespace or separators — the probe
 /// never sends an invalid name.

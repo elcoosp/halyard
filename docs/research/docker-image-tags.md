@@ -192,3 +192,39 @@ qualifies the directory name with its discriminator
 keeps its manifest path. Stage-reachability, the ARG-interpolated label
 grammar, the `docker build`/`docker push` argv arm and the docker.io
 probe remain open (D6).
+
+## Update 2027-01-01 — the publish arm and the docker.io probe (D5 narrowed)
+
+The Docker CLI reference documents the two-step flow the cell's publish
+arm rides (`docker buildx build`, the command `docker build` aliases):
+
+> `docker buildx build [OPTIONS] PATH | URL | -` … Start a build
+>
+> `-t, --tag` — Image identifier (format: `[registry/]repository[:tag]`)
+>
+> `-f, --file` — Name of the Dockerfile (default: `PATH/Dockerfile`)
+
+and the push (`docker image push`, the command `docker push` aliases):
+
+> `docker image push [OPTIONS] NAME[:TAG]` … Upload an image to a registry
+>
+> Registry credentials are managed by docker login.
+
+`docker push` carries no documented dry form, so the dry forecast runs
+the build half only (no flag invented, ADR-0033). The credential
+surface is the local docker login store — no documented env-var
+grammar exists, so the auth seam adds nothing (the tool's own store
+governs, i7).
+
+The Docker Hub API 2-beta reference documents the tag-existence route
+the probe uses (`HEAD /v2/namespaces/{namespace}/repositories/{repository}/tags/{tag}`
+— *Check repository tag*; verified live: `library/hello-world:latest`
+answers 200, a missing tag answers 404, no auth for public images). An
+unqualified image name resolves to the `library` namespace (the
+documented `docker.io/library` default, §1.4).
+
+D5 narrowed: rows whose identity names a valid Docker repository and
+whose canonical version is a valid Docker tag flip to `publishable =
+true`; an invalid image name (for example an uppercase OCI title) stays
+unpublishable — the probe never sends an invalid name. Stage
+reachability and the ARG-interpolated label grammar remain open (D6).

@@ -384,8 +384,38 @@ fn span_of(
             message: "the value span exceeds the plan contract's coordinate range".to_owned(),
         })
     };
+    // A bare token running to the end of the line ends one byte past
+    // the last byte's original offset (the closing boundary has no
+    // byte of its own).
+    let end_offset = if end == flat.len() {
+        let last = flat
+            .last()
+            .map(|&(offset, _)| offset)
+            .ok_or_else(|| DockerfileError {
+                line,
+                message: "the value end boundary falls outside the line".to_owned(),
+            })?;
+        if last == NO_ORIGIN {
+            return Err(DockerfileError {
+                line,
+                message: "the value end spans a line continuation — the value's bytes would \
+                          not survive an in-place edit untouched"
+                    .to_owned(),
+            });
+        }
+        let offset = u32::try_from(last).map_err(|_| DockerfileError {
+            line,
+            message: "the value span exceeds the plan contract's coordinate range".to_owned(),
+        })?;
+        offset.checked_add(1).ok_or_else(|| DockerfileError {
+            line,
+            message: "the value span exceeds the plan contract's coordinate range".to_owned(),
+        })?
+    } else {
+        map(end, "value end")?
+    };
     Ok(Span {
         start: map(start, "value start")?,
-        end: map(end, "value end")?,
+        end: end_offset,
     })
 }

@@ -1604,8 +1604,19 @@ strongest bump (the `lockstep_group` cascade reason) and release
 together at one target, with `E-PLAN-CONFLICT` left as the guard when
 rows compute differing targets. The Maven/Gradle/RubyGems corpus replay
 is recorded in `docs/replay-other-cells.md` (gson and mockk now plan
-lockstep). Remaining corpus-lane replays for the Docker cell stay
-recorded-open.)*
+lockstep). The Docker cell's publish half
+ships: `docker build -t <registry>/<repository>:<version> [-f <variant>] .`
+(dry runs the build half only; `docker push` has no documented dry form)
+then `docker push <image>`, the Docker Hub API 2-beta tag probe
+(`HEAD hub.docker.com/v2/namespaces/<namespace>/repositories/<repository>/tags/<tag>`,
+an unqualified name resolving to the `library` namespace) registered
+under the plan contract's `docker.io` registry name, and rows whose
+identity is a valid Docker repository name and whose version is a valid
+Docker tag flip to `publishable = true`. A bare unquoted label value
+running to the end of the line parses (the span closes one byte past the
+last value byte). The Docker corpus replay is recorded in
+`docs/replay-docker.md`.
+)*
 
 ### YEAR 3 — Moat & platform
 

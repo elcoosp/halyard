@@ -21,9 +21,10 @@
 //! any previously-set value"*) makes the LAST version label the row's
 //! site; superseded rows warn. The identity chain (ADR-0063 D2) is the
 //! OCI title label → the containing directory (the documented build
-//! context) → the manifest path; the row carries `publishable = false`
-//! (no `docker build`/`docker push` argv arm exists — the engine's
-//! disabled shape) and no dependency grammar.
+//! context) → the manifest path; a row whose name is a valid Docker
+//! repository and whose version is a valid Docker tag carries
+//! `publishable = true` (the `docker build`/`docker push` argv arm
+//! exists, ADR-0063 continued) and no dependency grammar.
 
 use halyard_core::EcosystemAdapter;
 use halyard_core::discover::{DiscoverCtx, DiscoverError, ManifestFormat, RawVersionSource};
@@ -77,11 +78,31 @@ fn a_root_dockerfile_discovers_as_one_docker_row() -> Result<(), DiscoverError> 
         .expect("the fixture span is in bounds");
     assert_eq!(value, b"1.2.3", "the span is the label value's inner span");
     assert!(
-        !row.publishable,
-        "no docker build/push argv arm exists — the disabled shape"
+        row.publishable,
+        "a valid repository name and tag is publishable via docker build/push"
     );
     assert!(row.deps.is_empty(), "no dependency grammar");
     assert!(row.tag_template.is_none() && row.changelog.is_none());
+    Ok(())
+}
+
+/// An image name outside the Docker repository grammar (an uppercase
+/// OCI title) stays unpublishable — the probe never sends an invalid
+/// name.
+#[test]
+fn an_invalid_repository_name_stays_unpublishable() -> Result<(), DiscoverError> {
+    let ctx = ctx_with(&[(
+        "Dockerfile",
+        "FROM alpine:3.20\nLABEL org.opencontainers.image.title=\"Squid Image\"\n\
+         LABEL org.opencontainers.image.version=\"1.2.3\"\n",
+    )]);
+    let rows = DockerAdapter::new().discover(&ctx)?;
+    let row = rows.first().expect("one row");
+    assert_eq!(row.name, "Squid Image");
+    assert!(
+        !row.publishable,
+        "an invalid repository name is never published"
+    );
     Ok(())
 }
 
@@ -363,5 +384,30 @@ fn a_titled_variant_uses_the_title_label() -> Result<(), DiscoverError> {
     let rows = DockerAdapter::new().discover(&ctx)?;
     assert_eq!(rows.len(), 1);
     assert_eq!(rows.first().expect("a row").name, "api-dev");
+    Ok(())
+}
+
+/// An unquoted bare label value running to the end of the line (the
+/// `LABEL org.opencontainers.image.version=${harbor_version}` form
+/// Harbor's exporter manifest carries) parses: the span closes one byte
+/// past the last value byte, the value is non-canonical and warned.
+#[test]
+fn a_bare_value_running_to_the_line_end_parses() -> Result<(), DiscoverError> {
+    let ctx = ctx_with(&[(
+        "Dockerfile",
+        "FROM scratch\nARG harbor_version=dev\nLABEL org.opencontainers.image.version=${harbor_version}",
+    )]);
+    let rows = DockerAdapter::new().discover(&ctx)?;
+    let row = rows.first().expect("one row");
+    assert_eq!(row.name, "Dockerfile");
+    assert!(row.version.is_none(), "the interpolation is not canonical");
+    assert!(!row.publishable);
+    assert!(
+        row.warnings
+            .iter()
+            .any(|warning| warning.code == "non-canonical-version"),
+        "the bare value warns non-canonical-version: {:?}",
+        row.warnings
+    );
     Ok(())
 }
