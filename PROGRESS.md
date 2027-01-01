@@ -4226,3 +4226,8 @@ Status values: `not started` / `partial` / `done` / `blocked`.
   ms (1.13×, load1 33–41, 4 pairs × 5 passes), earlier run 1918 → 1747
   ms (1.10×, load1 15–24). Test: a 200-crate workspace reads every
   manifest deterministically.
+
+- **Blind review of the parallel-read slice (fixed in `a51c30a`):**
+  the 200-crate test's imports were cfg(unix)-gated (windows build
+  break; ungated, only the symlink test stays unix-only), and the
+  read-vs-walk error precedence change is recorded in ADR-0067.
