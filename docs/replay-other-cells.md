@@ -66,3 +66,27 @@ remaining M8 cells (network-bound clone, read-only replay).
 No discovery parse error occurred after the RubyGems constructor fix; the
 remaining gaps are modeled-subset boundaries and the shared-version
 model question.
+
+## Corpus replay — PyPI and Go modules cells (real public repositories)
+
+Run on 2027-01-01 against small public repositories for the PyPI
+(ADR-0056) and Go modules (ADR-0057) cells (full clones, read-only
+replay through `halyard plan` / `apply`).
+
+| Repository | History | Cell | Rows discovered | Outcome |
+|---|---|---|---|---|
+| `pallets/quart` | `f60ff61d` (`69` tags) | PyPI (PEP 621) | 1 (`Quart` @ `0.23.1` in `pyproject.toml`) | plans 0.23.2 (patch); `halyard apply` rewrote only the `version` line |
+| `pallets/jinja` | `b09c8735` (`55` tags) | PyPI (PEP 621, `.dev` spelling) | 1 (`Jinja2` @ `3.2.0.dev`) | skipped `no_version` — the PEP 440 development spelling is non-canonical (ADR-0056 fail-closed posture), never rewritten |
+| `spf13/cobra` | `7e347144` (`29` tags) | Go modules | 1 (`github.com/spf13/cobra`, tag-only) | base resolves at `v1.10.2`; plans 1.10.3 (patch) |
+| `junegunn/fzf` | `f344eab2` (`183` tags) | Go modules + Docker | 1 Go row (`github.com/junegunn/fzf`) + 1 Docker row (`Dockerfile`) | Go row base resolves at `v0.77.0` with 0 unreleased commits (tip of the release tag) → `no_changes`; the root `Dockerfile` is a separate docker row skipped `no_version` |
+
+No parser failure and no plan error on any of the four repositories.
+On the quart copy, `halyard apply` rewrote only the `version` line and
+then exited 1 in the offline lock refresh (`uv lock --offline` found the
+repository's dependencies absent from the local uv cache, `E-LOCK-NATIVE`)
+— an offline cache condition, not a patch error.
+The PyPI static-version path plans and applies on a real `pyproject.toml`;
+Pallets' development-version spelling (`3.2.0.dev`, normalized by PEP 440
+to `.dev0`) stays non-canonical by the documented cell boundary; the Go
+tag-only path resolves a real `v`-prefixed tag base and keeps the root
+`Dockerfile` as its own docker row without disturbing the module row.
