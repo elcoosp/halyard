@@ -4307,5 +4307,22 @@ Status values: `not started` / `partial` / `done` / `blocked`.
   cases), 1 policy test (cel verdicts incl. non-boolean and syntax-error
   fail-closed), 5 config resolve tests, 1 CLI e2e (passing and failing
   cel gate over a real pending plan).
+- **Blind review (fresh particle-1 subagent, /tmp clone, adversarial
+  repros + mutation checks), fixed in `b4800a9`.** 1 medium + 5 low
+  defects caught before landing: (1) medium — unbounded parser/eval
+  recursion: a deeply nested `expr` in `halyard.toml` stack-overflowed
+  during config resolve instead of refusing `E-CFG-POLICY`; the parser
+  now caps nesting at 32 levels and the tree at 128 nodes; (2) low —
+  integer arithmetic wrapped silently, now checked; (3) low — string and
+  list methods ignored extra arguments, now an arity error; (4) low —
+  `all` over an empty `releases` list passes (CEL semantics), recorded
+  in ADR-0069 with the `hold` alternative; (5) low — the E-CFG-POLICY
+  hint did not name `cel`; (6) low — a false `cel` gate named every
+  pending release as its subject, now empty. Mutation pass: 14 of 20
+  mutations were caught by the existing tests; the 6 survivors
+  (`<=` as `<`, `!=` as `==`, `ts()` off by half, both short-circuits
+  broken, quantifier body error ignored) were all closed by added
+  tests. `a_runaway_cel_expression_refuses_instead_of_overflowing`
+  pins the depth refusal at the config layer.
 - **Still open, recorded.** Required checks, CODEOWNERS approval and the
   vulnerability scan stay the network-bound M12 items.
