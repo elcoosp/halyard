@@ -1404,14 +1404,14 @@ fn a_non_canonical_inherited_version_is_warned() {
 }
 
 /// Real-world replay finding (slngen-shaped): a central package row
-/// whose version is an `MSBuild` property expression is kept as raw text
-/// (never rewritten, never cascaded) and flagged.
+/// whose version is an `MSBuild` property expression with no same-file
+/// literal definition is kept as raw text (never rewritten, never
+/// cascaded) and flagged.
 #[test]
 fn a_central_row_property_expression_is_warned() {
     let props = r#"<Project>
   <PropertyGroup>
     <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
-    <MicrosoftBuildPackageVersion>17.14.28</MicrosoftBuildPackageVersion>
   </PropertyGroup>
   <ItemGroup>
     <PackageVersion Include="Microsoft.Build" Version="$(MicrosoftBuildPackageVersion)" />
@@ -1450,6 +1450,64 @@ fn a_central_row_property_expression_is_warned() {
             .any(|w| w.code == "unevaluated-property" && w.message.contains("Microsoft.Build")),
         "the property expression is warned: {:?}",
         row.warnings
+    );
+}
+
+/// A central row naming a literal property defined in the same file
+/// resolves to that property value; the edit site is the property's
+/// value span and no `unevaluated-property` warning fires.
+#[test]
+fn a_central_row_same_file_property_resolves() {
+    let props = r#"<Project>
+  <PropertyGroup>
+    <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
+    <MicrosoftBuildPackageVersion>17.14.28</MicrosoftBuildPackageVersion>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageVersion Include="Microsoft.Build" Version="$(MicrosoftBuildPackageVersion)" />
+  </ItemGroup>
+</Project>
+"#;
+    let project = r#"<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <Version>1.0.0</Version>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Build" />
+  </ItemGroup>
+</Project>
+"#;
+    let ctx = ctx_with(&[
+        ("Directory.Packages.props", props),
+        ("src/app/App.csproj", project),
+    ]);
+    let rows = NuGetAdapter::new().discover(&ctx).expect("discovery");
+    let row = rows.first().expect("the row");
+    let dep = row
+        .deps
+        .iter()
+        .find(|dep| dep.name == "Microsoft.Build")
+        .expect("the dep");
+    assert_eq!(
+        dep.req,
+        ReqSpec::Other {
+            raw: "17.14.28".to_owned().into()
+        },
+        "the property literal resolves"
+    );
+    assert!(
+        !row.warnings
+            .iter()
+            .any(|w| w.code == "unevaluated-property"),
+        "no unevaluated-property warning: {:?}",
+        row.warnings
+    );
+    let site = dep.site.clone();
+    let span = site.spans.first().copied().expect("the property site");
+    assert_eq!(
+        props.get(span.start as usize..span.end as usize),
+        Some("17.14.28"),
+        "the edit site is the property value span"
     );
 }
 

@@ -44,12 +44,17 @@ into the cloned checkouts.
    divergent bumps on the same site refuse the plan with
    `E-PLAN-CONFLICT` (identical targets dedupe); the plan never lets a
    last write win.
-2. **MSBuild property-expression central rows (warned).** slngen's
+2. **MSBuild property-expression central rows (resolved when the
+   property is literal in the same file; warned otherwise).** slngen's
    `Directory.Packages.props` carries
-   `<PackageVersion Include="Microsoft.Build" Version="$(MicrosoftBuildPackageVersion)" />`.
-   The row is kept as raw text (never rewritten or cascaded, faithful
-   to the fail-closed discipline) and discovery now warns
-   `unevaluated-property` so the silence is gone.
+   `<PackageVersion Include="Microsoft.Build" Version="$(MicrosoftBuildPackageVersion)" />`
+   with `<MicrosoftBuildPackageVersion>17.14.28</MicrosoftBuildPackageVersion>`
+   in the same file's `<PropertyGroup>`. The row now resolves to
+   `17.14.28` and the property's value span is the edit site (one edit
+   updates every row referencing it). A `$(Prop)` with no literal
+   same-file definition (another file, a conditioned group, or a
+   chained expression) keeps its raw text and warns
+   `unevaluated-property`.
 3. **Project versions defined by Nerdbank.GitVersioning (open).**
    slngen computes its version through `version.json`
    (Nerdbank.GitVersioning) and imported `Shared.props`; neither is a

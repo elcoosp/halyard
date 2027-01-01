@@ -1620,7 +1620,13 @@ value resolves through the same stage's `ARG` default (a value-less
 redeclaration inherits the global default) with the `ARG` default as
 the edit site, and a label carried by a stage the final `FROM` chain
 does not reach warns `unreachable-stage-label` and is ignored. The
-Docker corpus replay is recorded in `docs/replay-docker.md`.
+Docker corpus replay is recorded in `docs/replay-docker.md`. The NuGet
+CPM reader resolves a central row's exact `$(Prop)` through a literal
+property defined in the same `Directory.Packages.props` (the property
+value's span is the edit site; chained, conditioned or imported
+expressions stay raw and warn `unevaluated-property`), and a
+conditioned `<ItemGroup>` is detected from the group's own open tag
+rather than from the text of earlier rows.
 )*
 
 ### YEAR 3 — Moat & platform
