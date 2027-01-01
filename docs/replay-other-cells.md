@@ -6,8 +6,8 @@ remaining M8 cells (network-bound clone, read-only replay).
 | Repository | Pinned commit | Cell | Rows discovered | Outcome |
 |---|---|---|---|---|
 | `brettwooldridge/HikariCP` | `2985` commits, 103 tags | Maven | 1 (`HikariCP` @ `7.1.1-SNAPSHOT`) | plans 7.2.0 (feat) |
-| `google/gson` | `2296` commits, 28 tags | Maven (multi-module) | 8 rows, all inherited `2.15.1-SNAPSHOT` | `E-PLAN-CONFLICT` on the shared parent version site (modules caught up in `2.15.1` and `2.16.0` bumps) |
-| `mockk/mockk` | `3281` commits, 107 tags | Gradle (Kotlin, multi-project) | all modules @ `1.14.14-SNAPSHOT` from shared `gradle.properties` | `E-PLAN-CONFLICT` on the shared props site (mixed minor/patch bumps) |
+| `google/gson` | `2296` commits, 28 tags | Maven (multi-module) | 8 rows, all inherited `2.15.1-SNAPSHOT` | plans 2.16.0 (all `pom.xml` modules lockstep at the strongest bump; `gson-extras` keeps its own `extras/pom.xml` site at 2.15.1) |
+| `mockk/mockk` | `3281` commits, 107 tags | Gradle (Kotlin, multi-project) | all modules @ `1.14.14-SNAPSHOT` from shared `gradle.properties` | plans 1.15.0 (all modules lockstep, one `gradle.properties` patch) |
 | `rack/rack` | `3496` commits, 34 tags | RubyGems | 1 (`rack`, no canonical version) | skipped `no_version` |
 | `sinatra/sinatra` | `4700` commits, 88 tags | RubyGems | 3 gems (`sinatra`, `sinatra-contrib`, `rack-protection`) | skipped `no_version` |
 
@@ -27,13 +27,16 @@ remaining M8 cells (network-bound clone, read-only replay).
    was discovered as a package row. `buildSrc` is Gradle's build-logic
    directory (documented as outside the subset); the adapter and walk now
    exclude any path with a `buildSrc` component.
-3. **Shared version sites refuse mixed bumps (gson, mockk) — faithful.**
+3. **Shared version sites release in lockstep (gson, mockk) — fixed.**
    Multi-module Maven builds inherit the root `pom.xml` version and
    multi-project Gradle builds read a shared `gradle.properties`
-   `version`; when modules get different bump levels the new
-   `E-PLAN-CONFLICT` refuses the plan instead of letting the last write
-   win. A synchronized-version model (one release for all modules sharing
-   a site) is the recorded-open follow-up.
+   `version`. The planner now unions every package whose `version_site`
+   is the same file + span, raises all members to the strongest bump
+   (`lockstep_group` cascade reason), and releases them together at one
+   target — gson plans 2.16.0 across all `pom.xml` modules and mockk
+   1.15.0 across all modules from one `gradle.properties` patch. The
+   `E-PLAN-CONFLICT` guard stays for rows that still compute different
+   targets at one site.
 4. **Maven `-SNAPSHOT` current versions (HikariCP, gson, mockk).** A
    `-SNAPSHOT` version parses as semver prerelease and plans a release
    (HikariCP `7.1.1-SNAPSHOT` → `7.2.0`). Recorded as a strategy

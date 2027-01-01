@@ -458,8 +458,17 @@ pub fn plan(snapshot: &Snapshot<'_>, cfg: &PlanConfig) -> Result<Plan, PlanError
     };
 
     direct_bumps(snapshot, cfg, &mut state)?;
-    normalize_groups(ws, cfg, &mut state);
-    cascade(ws, &graph, &order, cfg, &mut state);
+    // The group and cascade steps feed each other: a lockstep group
+    // can raise a member after the cascade raised a peer, and every
+    // raised member can cascade to its dependents. Iterate to the
+    // fixpoint (bumps only rise, so it terminates).
+    loop {
+        let groups_changed = normalize_groups(ws, cfg, &mut state);
+        let cascade_changed = cascade(ws, &graph, &order, cfg, &mut state);
+        if !groups_changed && !cascade_changed {
+            break;
+        }
+    }
 
     let (targets, tag_only_skips) = materialize_versions(ws, snapshot, cfg, &state);
     let targets = promote_pending_stable(ws, snapshot, cfg, &targets);
@@ -829,7 +838,8 @@ fn validate_change_files(ws: &Workspace, snapshot: &Snapshot<'_>) -> Result<(), 
 /// Step 2: group + lockstep-link normalization (A.1 "groups normalize").
 /// Every member rises to the strongest bump in its union; raised members
 /// gain a [`CascadeWhy::LockstepGroup`] cascade reason.
-fn normalize_groups(ws: &Workspace, cfg: &PlanConfig, state: &mut State) {
+fn normalize_groups(ws: &Workspace, cfg: &PlanConfig, state: &mut State) -> bool {
+    let mut changed = false;
     let mut pairs: Vec<(PkgId, PkgId)> = Vec::new();
     let mut single_union: Option<PkgId> = None;
     if cfg.group_mode == GroupMode::Independent {
@@ -859,8 +869,9 @@ fn normalize_groups(ws: &Workspace, cfg: &PlanConfig, state: &mut State) {
             pairs.push((link.from, link.to));
         }
     }
+    pairs.extend(shared_site_pairs(ws));
     if pairs.is_empty() && single_union.is_none() {
-        return;
+        return false;
     }
     let parent = union_find(ws.packages().len(), &pairs);
     // Strongest bump + its source package per root.
@@ -890,8 +901,70 @@ fn normalize_groups(ws: &Workspace, cfg: &PlanConfig, state: &mut State) {
                     why: CascadeWhy::LockstepGroup,
                 },
             );
+            changed = true;
         }
     }
+    changed |= propagate_forced(ws, state, &parent);
+    changed
+}
+
+/// Pairs for packages whose version site is the same file + span: they
+/// share one version (a `Directory.Build.props` `<Version>`, a
+/// `gradle.properties` `version`, a Maven parent pom's inherited
+/// `<version>`) and release in lockstep.
+fn shared_site_pairs(ws: &Workspace) -> Vec<(PkgId, PkgId)> {
+    let mut pairs = Vec::new();
+    let mut by_site: BTreeMap<(String, u32, u32), PkgId> = BTreeMap::new();
+    for pkg in ws.packages() {
+        let Some(site) = pkg.version_site.as_ref() else {
+            continue;
+        };
+        let Some(span) = site.spans.first() else {
+            continue;
+        };
+        let key = (site.file.to_string(), span.start, span.end);
+        if let Some(first) = by_site.get(&key) {
+            pairs.push((*first, pkg.id));
+        } else {
+            by_site.insert(key, pkg.id);
+        }
+    }
+    pairs
+}
+
+/// A `Release-As` forced target rides its group too: every member
+/// sharing the site releases at the forced version.
+fn propagate_forced(ws: &Workspace, state: &mut State, parent: &[usize]) -> bool {
+    let mut changed = false;
+    let mut forced_roots: BTreeMap<usize, (Version, PkgId)> = BTreeMap::new();
+    for pkg in ws.packages() {
+        if let Some(forced) = state.forced(pkg.id) {
+            let root = find_root(parent, pkg.id.to_usize());
+            forced_roots
+                .entry(root)
+                .or_insert_with(|| (forced.clone(), pkg.id));
+        }
+    }
+    for pkg in ws.packages() {
+        let id = pkg.id;
+        let root = find_root(parent, id.to_usize());
+        let Some((target, source)) = forced_roots.get(&root) else {
+            continue;
+        };
+        if state.forced(id).is_none() {
+            state.set_forced(id, target.clone());
+            state.push_reason(
+                id,
+                Reason::Cascade {
+                    via: *source,
+                    edge: DepKind::Normal,
+                    why: CascadeWhy::LockstepGroup,
+                },
+            );
+            changed = true;
+        }
+    }
+    changed
 }
 
 /// Union-find over package ids (deterministic: the smaller root wins).
@@ -935,9 +1008,10 @@ fn cascade(
     order: &[PkgId],
     cfg: &PlanConfig,
     state: &mut State,
-) {
+) -> bool {
+    let mut changed = false;
     if cfg.cascade == CascadeMode::Never {
-        return;
+        return changed;
     }
     // Worklist fixpoint: seed with the dependency-first order, then re-enqueue
     // every dependent a cascade raises (bumps only rise, so it terminates).
@@ -986,9 +1060,11 @@ fn cascade(
                     },
                 );
                 queue.push_back(d_id);
+                changed = true;
             }
         }
     }
+    changed
 }
 
 /// Decides whether one dep edge fires a cascade (§10.4 a/b): dev edges

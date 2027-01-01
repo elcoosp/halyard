@@ -1596,8 +1596,16 @@ the repository path is probed for 200/404), flipping Maven/Gradle rows
 to publishable. The RubyGems cell
 ships `gem build` / `gem push` (dry: build only), the `GEM_HOST_API_KEY`
 auth variable, the rubygems.org API v2 version probe, and flips
-`publishable = true`. Remaining corpus-lane replays for the Maven/
-RubyGems/Docker cells stay recorded-open.)*
+`publishable = true`. The planner's synchronized-version model unions
+every package whose `version_site` is the same file + span (a
+`Directory.Build.props` `<Version>`, a `gradle.properties` `version`, a
+Maven parent pom's inherited `<version>`): all members take the
+strongest bump (the `lockstep_group` cascade reason) and release
+together at one target, with `E-PLAN-CONFLICT` left as the guard when
+rows compute differing targets. The Maven/Gradle/RubyGems corpus replay
+is recorded in `docs/replay-other-cells.md` (gson and mockk now plan
+lockstep). Remaining corpus-lane replays for the Docker cell stay
+recorded-open.)*
 
 ### YEAR 3 — Moat & platform
 

@@ -78,12 +78,14 @@ fn push_go_pkg(ws: &mut Workspace, name: &str, root: &str, manifest: &str) -> Op
 
 /// Registers one manifest-versioned Cargo package (the control row).
 fn push_cargo_pkg(ws: &mut Workspace, name: &str, version: &str) -> Option<PkgId> {
+    let dir = format!("crates/{name}");
+    let manifest = format!("crates/{name}/Cargo.toml");
     let pkg = Package {
         id: PkgId::FIRST,
         name: ws.intern(name),
         ecosystem: Ecosystem::Cargo,
-        root: RelPath::new("crates/app")?,
-        manifest: RelPath::new("crates/app/Cargo.toml")?,
+        root: RelPath::new(&dir)?,
+        manifest: RelPath::new(&manifest)?,
         version: Some(Version::parse(version).ok()?),
         version_source: VersionSource::Local,
         publishable: true,
@@ -91,7 +93,7 @@ fn push_cargo_pkg(ws: &mut Workspace, name: &str, version: &str) -> Option<PkgId
         tag_template: halyard_core::package::TagTemplate::parse("app-v{version}").ok()?,
         changelog: None,
         version_site: Some(ManifestSite {
-            file: RelPath::new("crates/app/Cargo.toml")?,
+            file: RelPath::new(&manifest)?,
             spans: vec![halyard_core::package::Span { start: 40, end: 45 }],
         }),
         include: PathFilter::new(Vec::new(), Vec::new()),

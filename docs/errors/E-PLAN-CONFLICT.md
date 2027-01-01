@@ -14,18 +14,25 @@ before producing an edit set instead of letting the last write win.
 
 ## Cause
 
-- packages that share one version site (a `Directory.Build.props`
-  `<Version>`, a shared `Directory.Packages.props` row, a shared
-  `gradle.properties` `version`) plan different bump levels in the same
-  run;
+Packages that share one version site (a `Directory.Build.props`
+`<Version>`, a shared `Directory.Packages.props` row, a shared
+`gradle.properties` `version`, a Maven parent pom's inherited
+`<version>`) are lockstepped: the strongest bump in the group is
+applied to every member and they release together at one target, so
+the ordinary mixed-bump case no longer conflicts. The guard still fires
+when the targets themselves differ, for example:
+
+- two rows on the shared site carry different starting versions
+  (`1.0.0` and `2.0.0`), so the same bump level computes two texts;
 - a dependent cascade targets a different version than the member's own
   bump at the same site.
 
 ## Fix
 
-Release the packages that share the site at one version (same bump
-level), or give each package its own version site. Identical targets at
-one site dedupe cleanly — only differing targets refuse.
+Give the rows on the shared site the same starting version (they
+normally inherit one), or give each package its own version site.
+Identical targets at one site dedupe cleanly — only differing targets
+refuse.
 
 ## Command
 
