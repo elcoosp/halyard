@@ -548,9 +548,14 @@ pub fn collect_ctx(
         // supported filesystem; fall back to a stat only when it does
         // not. At 10k packages the saved stats are the difference
         // between one syscall and two per walked entry (M10 scale).
-        let is_file = entry
-            .file_type()
-            .map_or_else(|| path.is_file(), |file_type| file_type.is_file());
+        let is_file = match entry.file_type() {
+            // A symlink entry carries the link's own type; the old
+            // `path.is_file()` followed it, so fall back to the stat for
+            // symlinks only (a linked manifest is still a manifest).
+            Some(file_type) if file_type.is_symlink() => path.is_file(),
+            Some(file_type) => file_type.is_file(),
+            None => path.is_file(),
+        };
         if !is_file {
             continue;
         }

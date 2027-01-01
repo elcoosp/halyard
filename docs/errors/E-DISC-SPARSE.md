@@ -18,6 +18,10 @@ packages would neither release nor cascade, with no other error.
 - a sparse cone that no longer covers the workspace after packages were
   added outside it.
 
+Manually set `skip-worktree` index bits without sparse-checkout
+configuration are not probed (they are an explicit index state, not a
+sparse checkout): the guard reads the sparse-checkout configuration.
+
 A sparse checkout whose cone covers **every** committed manifest is
 complete and is not refused — the guard only fires when a committed
 manifest-shaped path is absent from the working tree.

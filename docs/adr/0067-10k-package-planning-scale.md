@@ -75,6 +75,13 @@ directory entry already carries the readdir file type.
   the before/after ratio are the load-tolerant facts; the deterministic
   work (comparisons and allocations) is what changed by orders of
   magnitude.
+- **ABBA check** (5 pairs, A = b588f9a, B = the wave commit, serial —
+  A B B A per pair, single timed pass per invocation, load1 22.7–28.6
+  throughout): median total stage time 3576 ms (A) vs 2270 ms (B),
+  ratio 1.58×; discover 3124 → 1915 ms (1.63×), history 63 → 43 ms
+  (1.49×), plan 522 → 225 ms (2.32×). The raw samples are in the
+  session report. The ratio is the load-tolerant claim; the absolute
+  numbers are loaded-host.
 
 ## Consequences
 

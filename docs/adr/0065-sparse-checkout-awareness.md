@@ -44,10 +44,13 @@ refuse or degrade honestly instead of shrinking the workspace.
 - **Refuse when a committed manifest is hidden** (`E-DISC-SPARSE`,
   new page + index rows): the shared pipeline
   (`context_with_base` — `plan`, `status`, `affected`, `graph`,
-  `apply`, `check`, `bench`, `pr`, `release`) refuses before the
-  history walk, naming the count, up to five hidden paths and the fix
-  (`git sparse-checkout add <first-dir>` / `git sparse-checkout
-  disable`). Commands never plan over a shrunken workspace.
+  `apply`, `check`, `bench`, `pr`, `release`) refuses **before
+  discovery** (so a hidden explicit member's misleading `E-DISC-GLOB`
+  never masks the sparse fact), naming the count, up to five hidden
+  paths and the fix (`git sparse-checkout add <first-dir>` /
+  `git sparse-checkout disable`). The two commands that discover
+  outside `context_with_base` — `init` (its survey) and `fetch` — run
+  the same guard first. Commands never plan over a shrunken workspace.
 - **Proceed when the cone covers every manifest**: a sparse checkout
   with zero hidden committed manifests is a complete workspace; it
   plans exactly as before. This is the honest "sparse checkout aware,
@@ -56,13 +59,18 @@ refuse or degrade honestly instead of shrinking the workspace.
   (`full working tree` / `sparse checkout active: every committed
   manifest is in the checkout` / `hides N … (see E-DISC-SPARSE)`).
   Doctor keeps reporting instead of refusing (its job is diagnostics).
-- **The library stays honest too**: the explicit-member `E-DISC-GLOB`
-  message now names the sparse possibility as a hint
-  (`git sparse-checkout add <dir>`).
 - **No degradation with a silent-shape risk**: refusing is the only
   honest answer when the plan's input set is unknown; a warning would
   still produce a plan over the slice and `--format json` consumers
   would act on it.
+- **Known limit (documented, not probed)**: manually set
+  `skip-worktree` index bits **without** sparse-checkout configuration
+  (`git update-index --skip-worktree <path>` + a deleted working-tree
+  file) are not detected — the guard reads sparse-checkout
+  configuration (`core.sparseCheckout` + a non-empty
+  `info/sparse-checkout` file), not the index; the planning read path
+  is in-process gix without the index feature. Such a slice is an
+  explicit manual index state, not a sparse checkout.
 
 ## Alternatives rejected
 
@@ -90,5 +98,7 @@ refuse or degrade honestly instead of shrinking the workspace.
   mode is active — a non-sparse repository pays two metadata checks
   and returns).
 - Tests: four unit tests in `halyard-git` (full checkout, hidden
-  manifests, complete cone, non-sparse deletion) and three CLI e2e
-  (`plan` refusal, complete-cone plan, `doctor` posture).
+  manifests, complete cone, non-sparse deletion), one discovery walk
+  test (a symlinked manifest is still followed) and six CLI e2e
+  (`plan` refusal, explicit-member sparse refusal, `init`/`fetch`
+  refusals, complete-cone plan, `doctor` posture).

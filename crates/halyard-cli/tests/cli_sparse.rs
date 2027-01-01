@@ -137,3 +137,84 @@ fn doctor_reports_the_sparse_checkout_posture() -> Result<(), BoxError> {
     );
     Ok(())
 }
+
+/// A two-crate explicitly-listed workspace (`members = ["crates/a",
+/// "crates/b"]`) so a sparse cone hiding `b` hits the explicit-member
+/// path where the old E-DISC-GLOB would have masked the sparse fact.
+fn explicit_member_fixture(label: &str) -> Result<GitFixture, BoxError> {
+    let mut fx = GitFixture::new(label)?;
+    let scaffold = vec![
+        (
+            "Cargo.toml".to_owned(),
+            "[workspace]\nresolver = \"2\"\nmembers = [\"crates/a\", \"crates/b\"]\n".to_owned(),
+        ),
+        (
+            "crates/a/Cargo.toml".to_owned(),
+            "[package]\nname = \"a\"\nversion = \"0.1.0\"\nedition = \"2021\"\n".to_owned(),
+        ),
+        (
+            "crates/a/src/lib.rs".to_owned(),
+            "pub const A: usize = 1;\n".to_owned(),
+        ),
+        (
+            "crates/b/Cargo.toml".to_owned(),
+            "[package]\nname = \"b\"\nversion = \"0.1.0\"\nedition = \"2021\"\n".to_owned(),
+        ),
+        (
+            "crates/b/src/lib.rs".to_owned(),
+            "pub const B: usize = 1;\n".to_owned(),
+        ),
+    ];
+    fx.commit_with(&CommitSpec::files(scaffold, "feat: scaffold workspace"))?;
+    Ok(fx)
+}
+
+#[test]
+fn an_explicit_member_hidden_by_sparse_checkout_reports_the_sparse_refusal() -> Result<(), BoxError>
+{
+    let fx = explicit_member_fixture("cli-sparse-explicit")?;
+    fx.run_git(&["sparse-checkout", "set", "crates/a"])?;
+    let (ok, text) = halyard(fx.root(), &["plan"])?;
+    assert!(!ok, "a hidden explicit member refuses: {text}");
+    assert!(
+        text.contains("E-DISC-SPARSE") && text.contains("crates/b/Cargo.toml"),
+        "the guard runs before discovery so the sparse fact wins over E-DISC-GLOB: {text}"
+    );
+    Ok(())
+}
+
+#[test]
+fn init_refuses_a_sparse_checkout_that_hides_package_manifests() -> Result<(), BoxError> {
+    let fx = three_crate_fixture("cli-sparse-init")?;
+    fx.run_git(&["sparse-checkout", "set", "crates/a"])?;
+    let (ok, text) = halyard(fx.root(), &["init"])?;
+    assert!(
+        !ok,
+        "init does not persist a sliced workspace shape: {text}"
+    );
+    assert!(
+        text.contains("E-DISC-SPARSE"),
+        "init refuses with the sparse code: {text}"
+    );
+    assert!(
+        !fx.root().join("halyard.toml").exists(),
+        "no scaffold is written from a shrunken survey"
+    );
+    Ok(())
+}
+
+#[test]
+fn fetch_refuses_a_sparse_checkout_that_hides_package_manifests() -> Result<(), BoxError> {
+    let fx = three_crate_fixture("cli-sparse-fetch")?;
+    fx.run_git(&["sparse-checkout", "set", "crates/a"])?;
+    let (ok, text) = halyard(fx.root(), &["fetch"])?;
+    assert!(
+        !ok,
+        "fetch does not select tags over a sliced workspace: {text}"
+    );
+    assert!(
+        text.contains("E-DISC-SPARSE"),
+        "fetch refuses with the sparse code: {text}"
+    );
+    Ok(())
+}

@@ -2343,6 +2343,7 @@ fn cmd_fetch(cli: &Cli, profiler: &mut Profiler) -> Result<ExitCode, CliError> {
     // version files are discovery input (the `DiscoverInput` channel).
     let config = profiler.span("config", || resolve_config(cli))?;
     let input = discover_input(&config);
+    reject_hidden_sparse_manifests()?;
     let discovery = profiler
         .span("discover", || {
             discover_repo(std::path::Path::new("."), &input)
@@ -3376,6 +3377,7 @@ fn cmd_migrate(cli: &Cli, profiler: &mut Profiler, write: bool) -> Result<(), Cl
 /// disagree). Needs no git history: the scaffold targets a repo that is
 /// not yet halyard-configured.
 fn init_survey(profiler: &mut Profiler) -> Result<halyard_config::InitSurvey, CliError> {
+    reject_hidden_sparse_manifests()?;
     profiler
         .span("init-discover", || {
             discover_repo(std::path::Path::new("."), &DiscoverInput::default())
@@ -4780,17 +4782,18 @@ fn context_with_base(
     // resolution precedes the walk (the `DiscoverInput` channel).
     let mut config = profiler.span("config", || resolve_config(cli))?;
     let input = discover_input(&config);
+    // M10 sparse-checkout awareness: discovery walks the working tree,
+    // so a sparse cone hiding committed package manifests would
+    // silently shrink the workspace. The guard runs BEFORE discovery so
+    // a hidden explicit member's misleading E-DISC-GLOB never masks it;
+    // a sparse checkout whose cone covers every manifest is complete and
+    // plans normally (ADR-0065).
+    reject_hidden_sparse_manifests()?;
     let discovery = profiler
         .span("discover", || {
             discover_repo(std::path::Path::new("."), &input)
         })
         .map_err(|e| CliError::new(e.code(), e.to_string()))?;
-    // M10 sparse-checkout awareness: discovery walks the working tree,
-    // so a sparse cone hiding committed package manifests would
-    // silently shrink the workspace. Refuse naming the hidden paths; a
-    // sparse checkout whose cone covers every manifest is complete and
-    // plans normally (ADR-0065).
-    reject_hidden_sparse_manifests()?;
     // §10.3 branch-bound channels (ADR-0025): the checked-out branch
     // picks the channel — a binding wins, the unbound default fills the
     // rest. Applied before the cache key is computed, so the §8.7

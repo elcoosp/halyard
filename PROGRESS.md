@@ -4196,3 +4196,19 @@ Status values: `not started` / `partial` / `done` / `blocked`.
 - **Tests.** 4 sparse unit + 3 CLI sparse e2e, 5 tool_graph unit + 4
   reconcile contract tests + 4 CLI compare e2e, canonical tests kept
   byte-identical.
+
+- **Blind review (fresh particle-1 subagent, scratch clone, adversarial
+  repros + mutation checks).** 5 defects caught before landing, all
+  fixed here: (1) medium — the readdir-type change silently dropped
+  symlinked manifests (`entry.file_type()` does not follow symlinks;
+  fallback to `path.is_file()` for symlink entries, pinned by
+  `halyard-discover/tests/walk_entries.rs`); (2) medium — `init` and
+  `fetch` discover outside `context_with_base` and bypassed the sparse
+  guard (both now run it first; CLI tests); (3) low — an explicit
+  member hidden by a sparse cone hit `E-DISC-GLOB` before the guard
+  (guard now runs before discovery; test); (4) low — skip-worktree
+  bits without sparse configuration are not probed (documented limit in
+  ADR-0065 + the E-DISC-SPARSE page); (5) low — Bazel standalone node
+  lines carrying an attribute block were dropped (parser reads the
+  first quoted label as the node; test). Mutations verified the new
+  tests are load-bearing.

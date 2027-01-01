@@ -289,14 +289,17 @@ fn parse_bazel_dot(text: &str) -> Result<ToolGraph, ToolGraphError> {
             continue;
         }
         let labels = quoted_labels(trimmed);
-        match labels.as_slice() {
-            [source, target, ..] if trimmed.contains("->") => {
+        if trimmed.contains("->") {
+            if let [source, target, ..] = labels.as_slice() {
                 nodes.push(source.clone());
                 nodes.push(target.clone());
                 edges.push((source.clone(), target.clone()));
             }
-            [single] if !trimmed.contains("->") => nodes.push(single.clone()),
-            _ => {}
+        } else if let Some(single) = labels.first() {
+            // The node's own label is the first quoted string; an
+            // attribute block (`"//pkg:t" [label="t"];`) contributes
+            // further quoted strings that are attributes, not nodes.
+            nodes.push(single.clone());
         }
     }
     if nodes.is_empty() && edges.is_empty() {
@@ -535,6 +538,20 @@ mod tests {
         assert_eq!(bazel_label_root("//lib/http").as_deref(), Some("lib/http"));
         assert_eq!(bazel_label_root("//:root").as_deref(), Some(""));
         assert_eq!(bazel_label_root("@npm//pkg:lib"), None);
+    }
+
+    #[test]
+    fn bazel_standalone_nodes_with_attribute_blocks_parse() {
+        let text = "digraph g {\n  node [shape=box];\n  \"//packages/ui:ui\" [label=\"ui\"];\n  \"//packages/web:web\" [label=\"web\"];\n}";
+        let graph = parse(ToolKind::Bazel, text).expect("bazel node-only graph");
+        assert_eq!(
+            graph.nodes,
+            vec![
+                "//packages/ui:ui".to_owned(),
+                "//packages/web:web".to_owned()
+            ]
+        );
+        assert_eq!(graph.edges, Vec::new());
     }
 
     #[test]
