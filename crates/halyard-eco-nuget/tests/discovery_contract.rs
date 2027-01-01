@@ -1547,3 +1547,105 @@ fn a_conditioned_project_version_does_not_inherit_directory_build_props() {
         row.warnings
     );
 }
+
+/// A Nerdbank.GitVersioning project: `version.json` names `major.minor`
+/// and the git version height supplies the third component (the
+/// documented version.json format), so the version is called out with
+/// its own warning instead of the generic no-version one — the row
+/// stays unpublished and never rewritten.
+#[test]
+fn an_nbgv_version_json_project_is_warned_nbgv_version() {
+    let ctx = ctx_with(&[
+        (
+            "version.json",
+            r#"{
+  "$schema": "https://raw.githubusercontent.com/Aarnott/Nerdbank.GitVersioning/master/src/NerdBank.GitVersioning/version.schema.json",
+  "version": "13.0",
+  "buildNumberOffset": -1
+}
+"#,
+        ),
+        (
+            "src/Tool/Tool.csproj",
+            r#"<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+  </PropertyGroup>
+</Project>
+"#,
+        ),
+    ]);
+    let rows = NuGetAdapter::new().discover(&ctx).expect("discovery");
+    assert_eq!(rows.len(), 1);
+    let row = rows.first().expect("the row");
+    assert!(row.version.is_none());
+    assert!(row.version_site.is_none());
+    let warning = row
+        .warnings
+        .iter()
+        .find(|w| w.code == "nbgv-version")
+        .expect("the NBGV version is named");
+    assert!(warning.message.contains("version.json"));
+    assert!(
+        !row.warnings.iter().any(|w| w.code == "no-version"),
+        "the generic no-version warning is replaced: {:?}",
+        row.warnings
+    );
+}
+
+/// The NBGV schema reference alone (no NBGV-only property) identifies
+/// the file too.
+#[test]
+fn an_nbgv_schema_only_version_json_is_recognized() {
+    let ctx = ctx_with(&[
+        (
+            "version.json",
+            r#"{
+  "$schema": "https://raw.githubusercontent.com/Aarnott/Nerdbank.GitVersioning/master/src/NerdBank.GitVersioning/version.schema.json",
+  "version": "1.2"
+}
+"#,
+        ),
+        (
+            "Tool.csproj",
+            r#"<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+  </PropertyGroup>
+</Project>
+"#,
+        ),
+    ]);
+    let rows = NuGetAdapter::new().discover(&ctx).expect("discovery");
+    let row = rows.first().expect("the row");
+    assert!(row.version.is_none());
+    assert!(
+        row.warnings.iter().any(|w| w.code == "nbgv-version"),
+        "the schema reference identifies the file: {:?}",
+        row.warnings
+    );
+}
+
+/// An unrelated `version.json` (no NBGV schema reference or property)
+/// is not a version source: the row keeps the generic no-version
+/// warning.
+#[test]
+fn an_unrelated_version_json_keeps_the_no_version_warning() {
+    let ctx = ctx_with(&[
+        ("version.json", r#"{"version": "1.0.0", "name": "app"}"#),
+        (
+            "Tool.csproj",
+            r#"<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+  </PropertyGroup>
+</Project>
+"#,
+        ),
+    ]);
+    let rows = NuGetAdapter::new().discover(&ctx).expect("discovery");
+    let row = rows.first().expect("the row");
+    assert!(row.version.is_none());
+    assert!(row.warnings.iter().any(|w| w.code == "no-version"));
+    assert!(!row.warnings.iter().any(|w| w.code == "nbgv-version"));
+}

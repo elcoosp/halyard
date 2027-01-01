@@ -55,11 +55,17 @@ into the cloned checkouts.
    same-file definition (another file, a conditioned group, or a
    chained expression) keeps its raw text and warns
    `unevaluated-property`.
-3. **Project versions defined by Nerdbank.GitVersioning (open).**
+3. **Project versions defined by Nerdbank.GitVersioning (decided).**
    slngen computes its version through `version.json`
-   (Nerdbank.GitVersioning) and imported `Shared.props`; neither is a
-   manifest row, so its projects stay `no-version`. Recorded, not
-   modeled.
+   (Nerdbank.GitVersioning). The documented file format names the
+   release line in its `version` field (`x.y` or `x.y.z`) and derives
+   the next component from the git version height (the commit count
+   since that version line changed), so the pack-time version is a
+   history computation a manifest planner does not evaluate. The row stays unpublished and is
+   now warned `nbgv-version` naming the version file instead of the
+   generic `no-version`; an unrelated `version.json` (no NBGV schema
+   reference or property) keeps the generic warning. Recorded as a
+   non-goal, not silently unmodeled.
 4. **`<PackageReference>` inside `<ItemDefinitionGroup>` (correct).**
    slngen's `ItemDefinitionGroup` row carries only metadata
    (`PrivateAssets`); the parser did not turn it into a dependency.

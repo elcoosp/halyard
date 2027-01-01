@@ -169,8 +169,11 @@ properties and targets defined in most of the build logic"*). The
 adapter emits one `ignored-section` warning per project when either
 file exists in the tree: the project file's own `<PackageVersion>` /
 `<Version>` remains the plan source (§6's override rule), but a project
-carrying none is warned `no-version` and never inherits an imported
-value the scanner cannot evaluate (the go/maven no-version posture).
+carrying none is warned `no-version` (or `nbgv-version` when the
+nearest `version.json` is a Nerdbank.GitVersioning file, whose git
+version height the planner does not compute) and never inherits an
+imported value the scanner cannot evaluate (the go/maven no-version
+posture).
 
 ## 8. Dependencies
 

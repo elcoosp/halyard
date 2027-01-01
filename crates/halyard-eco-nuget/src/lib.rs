@@ -356,8 +356,15 @@ fn row(
     // The pack version (§3 of the research note): `PackageVersion` →
     // `Version` → the `VersionPrefix`/`VersionSuffix` composite → none.
     let manifest = rel_path(&project.manifest)?;
-    let (version_value, version_site) =
-        resolve_version(csproj, inherited, &manifest, &owner, &mut warnings);
+    let nbgv = nearest_nbgv_version_file(ctx, &project.dir);
+    let (version_value, version_site) = resolve_version(
+        csproj,
+        inherited,
+        &manifest,
+        &owner,
+        nbgv.as_deref(),
+        &mut warnings,
+    );
     let deps = reference_deps(
         project,
         identities,
@@ -406,6 +413,7 @@ fn resolve_version(
     inherited: Option<(&str, &grammar::Csproj)>,
     manifest: &RelPath,
     owner: &str,
+    nbgv: Option<&str>,
     warnings: &mut Vec<DiscoveryWarning>,
 ) -> (Option<Version>, Option<ManifestSite>) {
     let slot = csproj
@@ -506,6 +514,29 @@ fn resolve_version(
             return (None, None);
         }
     }
+    warn_no_version(owner, nbgv, warnings);
+    (None, None)
+}
+
+/// The no-version warning: Nerdbank.GitVersioning gets its own code
+/// (the version file's "version" names the release line and the git
+/// version height supplies the next component — a history computation
+/// a manifest planner does not perform); every other project keeps the
+/// generic `no-version`.
+fn warn_no_version(owner: &str, nbgv: Option<&str>, warnings: &mut Vec<DiscoveryWarning>) {
+    if let Some(version_json) = nbgv {
+        warnings.push(DiscoveryWarning {
+            code: "nbgv-version",
+            subject: owner.to_owned(),
+            message: format!(
+                "the version is computed by Nerdbank.GitVersioning from {version_json}: its \
+                 version field names the release line and the git version height supplies \
+                 the next component — evaluation semantics a plan does not compute; package \
+                 treated as unpublished"
+            ),
+        });
+        return;
+    }
     warnings.push(DiscoveryWarning {
         code: "no-version",
         subject: owner.to_owned(),
@@ -513,7 +544,62 @@ fn resolve_version(
                   Directory.Build.props value; package treated as unpublished"
             .to_owned(),
     });
-    (None, None)
+}
+
+/// The nearest Nerdbank.GitVersioning `version.json` above a project
+/// directory (the directory itself first, then each ancestor up to the
+/// repository root — the documented placement at the repo root or a
+/// parent directory). Only a file carrying NBGV's own schema reference
+/// or properties counts, so an unrelated `version.json` is never read
+/// as a version source.
+fn nearest_nbgv_version_file(ctx: &DiscoverCtx, dir: &str) -> Option<String> {
+    let mut scope = dir;
+    loop {
+        let candidate = if scope.is_empty() {
+            "version.json".to_owned()
+        } else {
+            format!("{scope}/version.json")
+        };
+        if let Some(bytes) = ctx.file(&candidate)
+            && let Ok(text) = std::str::from_utf8(bytes)
+            && is_nbgv_version_json(text)
+        {
+            return Some(candidate);
+        }
+        if scope.is_empty() {
+            return None;
+        }
+        scope = scope.rsplit_once('/').map_or("", |(parent, _)| parent);
+    }
+}
+
+/// Whether a `version.json` body is a Nerdbank.GitVersioning version
+/// file: a `version` field plus the project's own schema reference or
+/// one of its distinct properties.
+fn is_nbgv_version_json(text: &str) -> bool {
+    if !text.contains("\"version\"") {
+        return false;
+    }
+    let lower = text.to_ascii_lowercase();
+    let schema = lower.contains("\"$schema\"") && lower.contains("nerdbank.gitversioning");
+    schema
+        || [
+            "\"versionHeightOffset\"",
+            "\"versionHeightOffsetAppliesTo\"",
+            "\"assemblyVersion\"",
+            "\"publicReleaseRefSpec\"",
+            "\"buildNumberOffset\"",
+            "\"cloudBuild\"",
+            "\"versionIncrement\"",
+            "\"pathFilters\"",
+            "\"nugetPackageVersion\"",
+            "\"semVer1NumericIdentifierPadding\"",
+            "\"gitCommitIdShortFixedLength\"",
+            "\"gitCommitIdShortAutoMinimum\"",
+            "\"gitCommitIdIncludeDirty\"",
+        ]
+        .iter()
+        .any(|marker| text.contains(marker))
 }
 
 /// The reference rows: `PackageReference` (the member-identity edge
