@@ -211,3 +211,45 @@ fn the_cargo_control_keeps_its_enabled_shape() {
     assert_eq!(publish.registry, "crates.io");
     assert!(publish.enabled, "the publishable control stays enabled");
 }
+
+/// The Maven `-SNAPSHOT` strategy: `X.Y.Z-SNAPSHOT` is the build
+/// qualifier of the upcoming `X.Y.Z` release, so a fix lands on the
+/// stripped release (`7.1.1-SNAPSHOT` → `7.1.1`) instead of skipping a
+/// version number, while feature and breaking bumps clear the snapshot
+/// through the ordinary minor/major algebra.
+#[test]
+fn a_snapshot_qualifier_patch_bump_releases_the_stripped_triple() {
+    let mut ws = Workspace::new();
+    push_maven_pkg(&mut ws, "HikariCP", "7.1.1-SNAPSHOT").expect("fixture package");
+    let commits = vec![commit(1, "fix").expect("fixture commit")];
+    let snapshot = snapshot(&ws, commits, vec![vec![0]], vec![None]);
+    let plan = plan(&snapshot, &cfg()).expect("the snapshot row plans");
+    let row = plan.releases.first().expect("the item");
+    assert_eq!(row.from, "7.1.1-SNAPSHOT");
+    assert_eq!(row.to, "7.1.1", "a fix releases the snapshot's triple");
+    assert_eq!(
+        row.bump,
+        halyard_core::Bump::Patch,
+        "the owed snapshot release reports the derived bump, never none"
+    );
+    let patch = plan
+        .edits
+        .iter()
+        .flat_map(|edit| edit.patches.iter())
+        .next()
+        .expect("the pom edit carries the target text");
+    assert_eq!(patch.text, "7.1.1");
+}
+
+/// The same qualifier with a feature commit clears `-SNAPSHOT` through
+/// the ordinary minor algebra (`7.1.1-SNAPSHOT` → `7.2.0`).
+#[test]
+fn a_snapshot_qualifier_feature_bump_is_minor() {
+    let mut ws = Workspace::new();
+    push_maven_pkg(&mut ws, "HikariCP", "7.1.1-SNAPSHOT").expect("fixture package");
+    let commits = vec![commit(1, "feat").expect("fixture commit")];
+    let snapshot = snapshot(&ws, commits, vec![vec![0]], vec![None]);
+    let plan = plan(&snapshot, &cfg()).expect("the snapshot row plans");
+    let row = plan.releases.first().expect("the item");
+    assert_eq!(row.to, "7.2.0");
+}

@@ -1496,7 +1496,11 @@ fn skip_reason(
 /// never renders as `none` — while stable targets (and promotions, whose
 /// commits are already consumed) keep the minimal from→to reading.
 fn release_bump(from: &Version, target: &Version, derived: Bump) -> Bump {
-    if !target.pre.is_empty() && same_triple(from, target) {
+    // A Maven `X.Y.Z-SNAPSHOT` fix releases its own stripped triple, which
+    // is an owed release too (the snapshot qualifier is not a consumed
+    // prerelease channel).
+    let snapshot_release = from.pre.as_str() == "SNAPSHOT" && target.pre.is_empty();
+    if same_triple(from, target) && (!target.pre.is_empty() || snapshot_release) {
         derived
     } else {
         minimal_bump(from, target)

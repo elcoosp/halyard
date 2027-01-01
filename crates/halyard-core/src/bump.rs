@@ -104,12 +104,21 @@ pub fn apply_bump(version: &Version, bump: Bump, policy: &PreMajorPolicy) -> Ver
     let major = version.major;
     let minor = version.minor;
     let patch = version.patch;
+    // A Maven `X.Y.Z-SNAPSHOT` is the build qualifier of the upcoming
+    // X.Y.Z release, not a published release tag: a patch bump releases
+    // the stripped triple (`7.1.1-SNAPSHOT` → `7.1.1`), so the planner
+    // never skips a release number.
+    let snapshot_qualifier = version.pre.as_str() == "SNAPSHOT";
     match effective {
         Bump::None => version.clone(),
         Bump::Patch => Version {
             major,
             minor,
-            patch: patch.saturating_add(1),
+            patch: if snapshot_qualifier {
+                patch
+            } else {
+                patch.saturating_add(1)
+            },
             pre: Prerelease::EMPTY,
             build: BuildMetadata::EMPTY,
         },
