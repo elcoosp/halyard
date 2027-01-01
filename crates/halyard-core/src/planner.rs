@@ -554,7 +554,7 @@ fn release_row(
     // base tag's version (§8.2), never the zero fallback — the pair
     // `from → to` must be internally consistent (I3).
     let from = effective_from(ws, snapshot, pkg);
-    let bump = release_bump(&from, target, state.bump(pkg.id));
+    let bump = release_bump(&from, target, state.bump(pkg.id), cfg.pre_major);
     let tag =
         effective_template(ws, pkg, cfg).render(name, target, pkg.ecosystem.resolve(ws.interner()));
     let raw_reasons = state.reasons(pkg.id);
@@ -1495,13 +1495,18 @@ fn skip_reason(
 /// stable triple reports the bump the commits derived — an owed release
 /// never renders as `none` — while stable targets (and promotions, whose
 /// commits are already consumed) keep the minimal from→to reading.
-fn release_bump(from: &Version, target: &Version, derived: Bump) -> Bump {
+fn release_bump(from: &Version, target: &Version, derived: Bump, policy: PreMajorPolicy) -> Bump {
     // A Maven `X.Y.Z-SNAPSHOT` fix releases its own stripped triple, which
     // is an owed release too (the snapshot qualifier is not a consumed
-    // prerelease channel).
+    // prerelease channel). Its reported level follows the 0.x remap the
+    // target algebra applied.
     let snapshot_release = from.pre.as_str() == "SNAPSHOT" && target.pre.is_empty();
     if same_triple(from, target) && (!target.pre.is_empty() || snapshot_release) {
-        derived
+        if from.major == 0 {
+            policy.remap(derived)
+        } else {
+            derived
+        }
     } else {
         minimal_bump(from, target)
     }

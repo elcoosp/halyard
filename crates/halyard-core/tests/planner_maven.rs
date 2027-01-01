@@ -241,6 +241,28 @@ fn a_snapshot_qualifier_patch_bump_releases_the_stripped_triple() {
     assert_eq!(patch.text, "7.1.1");
 }
 
+/// On a 0.x snapshot the feature bump goes through the pre-major remap
+/// (feature → patch), and the reported row bump follows the remapped
+/// level rather than the raw commit kind.
+#[test]
+fn a_zero_major_snapshot_feature_bump_reports_the_remapped_level() {
+    let mut ws = Workspace::new();
+    push_maven_pkg(&mut ws, "preview", "0.3.0-SNAPSHOT").expect("fixture package");
+    let commits = vec![commit(1, "feat").expect("fixture commit")];
+    let snapshot = snapshot(&ws, commits, vec![vec![0]], vec![None]);
+    let plan = plan(&snapshot, &cfg()).expect("the snapshot row plans");
+    let row = plan.releases.first().expect("the item");
+    assert_eq!(
+        row.to, "0.3.0",
+        "the remapped patch releases the snapshot triple"
+    );
+    assert_eq!(
+        row.bump,
+        halyard_core::Bump::Patch,
+        "the row reports the level the target algebra applied"
+    );
+}
+
 /// The same qualifier with a feature commit clears `-SNAPSHOT` through
 /// the ordinary minor algebra (`7.1.1-SNAPSHOT` → `7.2.0`).
 #[test]
