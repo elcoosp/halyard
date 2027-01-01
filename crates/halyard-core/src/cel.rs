@@ -141,19 +141,63 @@ impl Value {
     }
 }
 
+/// The deepest syntactic nesting the parser admits (a runaway or
+/// generated expression refuses instead of exhausting the stack).
+const MAX_DEPTH: usize = 32;
+/// The largest expression tree the evaluator admits (the AST is walked
+/// recursively, so the node count bounds the evaluation depth too).
+const MAX_NODES: usize = 128;
+
 fn parse(text: &str) -> Result<Expr, String> {
     let tokens = lex(text)?;
-    let mut parser = Parser { tokens, at: 0 };
+    let mut parser = Parser {
+        tokens,
+        at: 0,
+        depth: 0,
+    };
     let expr = parser.or()?;
     if let Some(extra) = parser.peek() {
         return Err(format!("unexpected token {extra:?} after the expression"));
     }
+    if node_count(&expr) > MAX_NODES {
+        return Err(format!(
+            "the expression carries more than {MAX_NODES} nodes — split it or keep it small"
+        ));
+    }
     Ok(expr)
+}
+
+/// Counts the expression tree's nodes without recursion (a left-deep
+/// binary chain would recurse as deep as it is long).
+fn node_count(root: &Expr) -> usize {
+    let mut stack = vec![root];
+    let mut count = 0;
+    while let Some(node) = stack.pop() {
+        count += 1;
+        match node {
+            Expr::Binary(_, left, right) => {
+                stack.push(left);
+                stack.push(right);
+            }
+            Expr::Not(inner) | Expr::Neg(inner) | Expr::Field(inner, _) => stack.push(inner),
+            Expr::Call { receiver, args, .. } => {
+                if let Some(receiver) = receiver.as_deref() {
+                    stack.push(receiver);
+                }
+                stack.extend(args.iter());
+            }
+            Expr::List(items) => stack.extend(items.iter()),
+            Expr::Map(entries) => stack.extend(entries.iter().map(|(_, value)| value)),
+            Expr::Bool(_) | Expr::Int(_) | Expr::Str(_) | Expr::Ident(_) => {}
+        }
+    }
+    count
 }
 
 struct Parser {
     tokens: Vec<Token>,
     at: usize,
+    depth: usize,
 }
 
 impl Parser {
@@ -241,13 +285,21 @@ impl Parser {
     }
 
     fn unary(&mut self) -> Result<Expr, String> {
-        if self.eat(&Token::Bang) {
-            return Ok(Expr::Not(Box::new(self.unary()?)));
+        self.depth += 1;
+        if self.depth > MAX_DEPTH {
+            return Err(format!(
+                "the expression nests deeper than {MAX_DEPTH} levels"
+            ));
         }
-        if self.eat(&Token::Minus) {
-            return Ok(Expr::Neg(Box::new(self.unary()?)));
-        }
-        self.postfix()
+        let result = if self.eat(&Token::Bang) {
+            self.unary().map(|inner| Expr::Not(Box::new(inner)))
+        } else if self.eat(&Token::Minus) {
+            self.unary().map(|inner| Expr::Neg(Box::new(inner)))
+        } else {
+            self.postfix()
+        };
+        self.depth -= 1;
+        result
     }
 
     fn postfix(&mut self) -> Result<Expr, String> {
@@ -555,7 +607,10 @@ fn eval(expr: &Expr, env: &Env) -> Result<Value, String> {
             other => Err(format!("`!` on a {} value", other.type_name())),
         },
         Expr::Neg(inner) => match eval(inner, env)? {
-            Value::Int(value) => Ok(Value::Int(value.wrapping_neg())),
+            Value::Int(value) => value
+                .checked_neg()
+                .map(Value::Int)
+                .ok_or_else(|| "integer overflow in the unary `-`".to_owned()),
             other => Err(format!("unary `-` on a {} value", other.type_name())),
         },
         Expr::Binary(op, left, right) => eval_binary(*op, left, right, env),
@@ -624,10 +679,16 @@ fn eval_binary(op: BinOp, left: &Expr, right: &Expr, env: &Env) -> Result<Value,
                     other.type_name()
                 )),
             },
-            other => Err(format!("`in` on a {} value", other.type_name())),
+            other => Err(format!(
+                "`in` needs a list or map on the right, got a {} value",
+                other.type_name()
+            )),
         },
         BinOp::Add => match (&left, &right) {
-            (Value::Int(a), Value::Int(b)) => Ok(Value::Int(a.wrapping_add(*b))),
+            (Value::Int(a), Value::Int(b)) => a
+                .checked_add(*b)
+                .map(Value::Int)
+                .ok_or_else(|| "integer overflow in `+`".to_owned()),
             (Value::Str(a), Value::Str(b)) => Ok(Value::Str(format!("{a}{b}"))),
             _ => Err(format!(
                 "cannot add {} and {}",
@@ -636,7 +697,10 @@ fn eval_binary(op: BinOp, left: &Expr, right: &Expr, env: &Env) -> Result<Value,
             )),
         },
         BinOp::Sub => match (&left, &right) {
-            (Value::Int(a), Value::Int(b)) => Ok(Value::Int(a.wrapping_sub(*b))),
+            (Value::Int(a), Value::Int(b)) => a
+                .checked_sub(*b)
+                .map(Value::Int)
+                .ok_or_else(|| "integer overflow in `-`".to_owned()),
             _ => Err(format!(
                 "cannot subtract {} from {}",
                 right.type_name(),
@@ -661,6 +725,17 @@ fn eval_call(
         return eval_quantifier(name, eval(receiver, env)?, args, env);
     }
     let target = eval(receiver, env)?;
+    let expected = match (name, &target) {
+        ("size", _) => 0,
+        ("contains" | "startsWith" | "endsWith" | "matches", _) => 1,
+        _ => args.len(),
+    };
+    if args.len() != expected {
+        return Err(format!(
+            "`{name}` takes {expected} argument(s), got {}",
+            args.len()
+        ));
+    }
     let mut values = Vec::with_capacity(args.len());
     for arg in args {
         values.push(eval(arg, env)?);
@@ -798,6 +873,49 @@ mod tests {
         assert!(!truth("1 > 2 || 2 > 3"));
         assert!(truth("10 - 3 == 7"));
         assert!(truth("\"abc\" < \"abd\""));
+        assert!(truth("2 <= 2 && 2 >= 2"));
+        assert!(truth("\"abc\" <= \"abc\" && \"abd\" >= \"abc\""));
+        assert!(!truth("3 <= 2"));
+        assert!(truth("1 != 2"));
+        assert!(!truth("2 != 2"));
+        assert!(truth("ts(\"1970-01-01T00:00:00Z\") == 0"));
+        assert!(truth("ts(\"2027-01-01T00:00:00Z\") == 1798761600"));
+        assert!(truth("ts(\"2024-02-29T12:34:56Z\") == 1709210096"));
+    }
+
+    #[test]
+    fn the_connectives_short_circuit_and_arithmetic_refuses_to_wrap() {
+        assert!(
+            evaluate("false && (1 < \"a\")", &context()).is_ok_and(|v| v == Value::Bool(false))
+        );
+        assert!(evaluate("true || (1 < \"a\")", &context()).is_ok_and(|v| v == Value::Bool(true)));
+        assert!(evaluate("true && (1 < \"a\")", &context()).is_err());
+        for text in [
+            "9223372036854775807 + 1",
+            "0 - 9223372036854775807 - 2",
+            "-(-9223372036854775807 - 1)",
+        ] {
+            assert!(evaluate(text, &context()).is_err(), "{text:?} overflows");
+        }
+        assert!(evaluate("\"abc\".size(1)", &context()).is_err());
+        assert!(evaluate("\"abc\".startsWith(\"a\", \"b\")", &context()).is_err());
+        assert!(evaluate("releases.exists(r, r.bump == \"minor\", 1)", &context()).is_err());
+        assert!(evaluate("releases.all(r, r.nope == 1)", &context()).is_err());
+    }
+
+    #[test]
+    fn runaway_expressions_refuse_instead_of_exhausting_the_stack() {
+        let deep = format!("{}true{}", "(".repeat(200), ")".repeat(200));
+        assert!(validate(&deep).is_err(), "200 nested parens refuse");
+        let bangs = format!("{}true", "!".repeat(500));
+        assert!(validate(&bangs).is_err(), "500 `!` refuse");
+        let chain = "true".to_owned() + &" && true".repeat(500);
+        assert!(validate(&chain).is_err(), "a 500-term chain refuses");
+        let ok = "releases.exists(r, r.bump_level >= 2 && r.package.startsWith(\"core-\"))";
+        assert!(
+            validate(ok).is_ok(),
+            "a realistic expression stays under the caps"
+        );
     }
 
     #[test]

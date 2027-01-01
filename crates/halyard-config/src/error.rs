@@ -212,8 +212,8 @@ impl std::fmt::Display for ConfigError {
                 f,
                 "[{}] invalid `[[policy]]` entry {entry:?}: {reason} — a gate names a unique \
                  `id` and a `kind` (freeze with `start`/`end` RFC 3339 UTC timestamps, \
-                 min-bump with `min`, max-bump with `max`, hold) with `packages` globs where \
-                 the kind selects packages",
+                 min-bump with `min`, max-bump with `max`, hold, or cel with `expr`) with \
+                 `packages` globs where the kind selects packages",
                 Self::POLICY_CODE
             ),
         }

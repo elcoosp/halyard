@@ -230,7 +230,7 @@ fn cel_verdict(
         ),
         Ok(crate::cel::Value::Bool(false)) => (
             false,
-            releases.iter().map(|r| r.package.clone()).collect(),
+            Vec::new(),
             format!("expression `{expr}` evaluated false"),
         ),
         Ok(other) => (

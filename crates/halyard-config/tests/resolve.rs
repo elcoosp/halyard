@@ -1396,3 +1396,19 @@ expr = "true"
         "the reason names the kind's fields: {error}"
     );
 }
+
+#[test]
+fn a_runaway_cel_expression_refuses_instead_of_overflowing() {
+    let deep = format!("{}true{}", "(".repeat(400), ")".repeat(400));
+    let src = format!("[[policy]]\nid = \"deep\"\nkind = \"cel\"\nexpr = '{deep}'\n");
+    let error = resolve(&[
+        Layer::Defaults,
+        Layer::File(policy_config(&src).expect("parses")),
+    ])
+    .expect_err("a runaway expression refuses at resolve");
+    assert_eq!(error.code(), "E-CFG-POLICY");
+    assert!(
+        error.to_string().contains("nests deeper"),
+        "the reason names the depth cap: {error}"
+    );
+}

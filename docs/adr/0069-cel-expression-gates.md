@@ -45,6 +45,15 @@ an explicit clock) so it is deterministic and offline-testable (I5).
   timestamps/durations as first-class values, macros beyond
   `exists`/`all`, protobuf bindings). Those stay out until a gate
   expression needs them.
+- **Bounds and CEL semantics**: syntactic nesting is capped at 32
+  levels and the tree at 128 nodes, so a runaway expression refuses
+  `E-CFG-POLICY` instead of exhausting the stack; integer arithmetic is
+  checked (an overflow is an evaluation error, never a wrap); a method
+  call with the wrong argument count is an error; and the quantifiers
+  follow CEL — `all` over an empty list is `true` and `exists` is
+  `false`, so a `cel` gate with no pending release is a truth about an
+  empty plan (use a selector gate such as `hold` when "nothing is
+  pending" must fail closed).
 
 ## Consequences
 

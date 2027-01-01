@@ -28,7 +28,8 @@ pending plan (AGENTS.md M12 step 1: release gates as code).
 - a `hold` gate lacks `packages`, or carries `start`/`end`/`min`/`max`;
 - any `packages` entry is an empty string;
 - a `cel` gate lacks `expr`, carries another kind's fields, or its
-  `expr` does not parse as the CEL subset (ADR-0069).
+  `expr` does not parse as the CEL subset, nests deeper than 32
+  levels or carries more than 128 nodes (ADR-0069).
 
 ## Fix
 
