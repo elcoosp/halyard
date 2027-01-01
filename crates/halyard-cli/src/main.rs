@@ -4747,7 +4747,7 @@ fn reject_hidden_sparse_manifests() -> Result<(), CliError> {
         .copied()
         .unwrap_or_default()
         .rsplit_once('/')
-        .map_or_else(|| ".", |(dir, _)| dir);
+        .map_or(".", |(dir, _)| dir);
     Err(CliError::new(
         "E-DISC-SPARSE",
         format!(
