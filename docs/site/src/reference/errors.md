@@ -84,6 +84,7 @@ repository path column names the page file to open.
 | `E-PLAN-CONFLICT` | planner shared-site conflicting targets | `docs/errors/E-PLAN-CONFLICT.md` |
 | `E-CFG-MAINTENANCE` | config maintenance-branch entry (§10.3, ADR-0027) | `docs/errors/E-CFG-MAINTENANCE.md` |
 | `E-CFG-INIT` | the `halyard init` zero-config scaffold refusals (§16.1/§16.2, ADR-0029) | `docs/errors/E-CFG-INIT.md` |
+| `E-CFG-POLICY` | `[[policy]]` release-gate config validation (M12 step 1, ADR-0068) | `docs/errors/E-CFG-POLICY.md` |
 | `E-LOCK-PARSE` | lockfile patch seam (M3.2, §9.2 · M3.4, §9.3) | `docs/errors/E-LOCK-PARSE.md` |
 | `E-LOCK-NATIVE` | native lockfile refresh fallback (M3.2, §9.2 rule 4 · M3.4, §9.3) | `docs/errors/E-LOCK-NATIVE.md` |
 | `E-CACHE-OPEN` | cache open (M2.5) | `docs/errors/E-CACHE-OPEN.md` |
@@ -121,6 +122,7 @@ repository path column names the page file to open.
 | `E-PUB-AUTH` | publish token present-but-empty refused before any spawn (M5.3 step 1, ADR-0019); the OIDC context detection + exchange refusals (M5.3 step 3, ADR-0031); the npm provenance runtime refusal (M5.3 step 6, ADR-0033) | `docs/errors/E-PUB-AUTH.md` |
 | `E-CLI-PUBLISH` | `publish` live mode contradicts `--offline` (M5.2) | `docs/errors/E-CLI-PUBLISH.md` |
 | `E-CLI-GRAPH` | CLI `graph --compare` tool-graph read/parse refusal (M10 step 3) | `docs/errors/E-CLI-GRAPH.md` |
+| `E-CLI-GATES` | CLI `check --gates` empty-policy / clock refusal (M12 step 1, ADR-0068) | `docs/errors/E-CLI-GATES.md` |
 | `E-ACTION-OUTPUT` | action-output seam: an output name/value the GITHUB_OUTPUT grammar cannot carry verbatim, or the sink is unwritable (§12 step 1, ADR-0037) | `docs/errors/E-ACTION-OUTPUT.md` |
 | `E-ACTION-SUMMARY` | action-output seam: the §12 job summary has no GITHUB_STEP_SUMMARY sink or the sink is unwritable (§12 step 1, ADR-0037) | `docs/errors/E-ACTION-SUMMARY.md` |
 | `E-ACTION-PLAN` | action-output seam: the canonical plan file cannot be written (§12 step 1, ADR-0037) | `docs/errors/E-ACTION-PLAN.md` |

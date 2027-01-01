@@ -78,6 +78,19 @@ pub enum ConfigError {
         /// What is wrong, what was looked at and what to do instead.
         message: String,
     },
+    /// A `[[policy]]` entry (M12 step 1, ADR-0068) does not fit its
+    /// documented grammar: a missing/duplicate `id`, a missing `kind`,
+    /// a freeze window with a malformed or inverted bound, a bump gate
+    /// without its level or selectors, or a field that the kind does
+    /// not take. Fail-closed: a half-understood gate never reaches the
+    /// evaluator.
+    Policy {
+        /// The `[[policy]]` entry the error is about (its `id` when
+        /// present, else its index).
+        entry: String,
+        /// What is wrong and what the documented grammar is.
+        reason: String,
+    },
     /// A `[[generic]]` entry (M8 ADR-0062) does not fit its documented
     /// grammar: the pattern does not compile under the `regex` crate's
     /// syntax, or it does not carry exactly one capture group named
@@ -112,6 +125,8 @@ impl ConfigError {
     pub const INIT_CODE: &'static str = "E-CFG-INIT";
     /// Stable code for [`ConfigError::Generic`].
     pub const GENERIC_CODE: &'static str = "E-CFG-GENERIC";
+    /// Stable code for [`ConfigError::Policy`].
+    pub const POLICY_CODE: &'static str = "E-CFG-POLICY";
 
     /// Stable error code for this variant.
     pub fn code(&self) -> &'static str {
@@ -125,6 +140,7 @@ impl ConfigError {
             Self::MaintenanceLine { .. } => Self::MAINTENANCE_CODE,
             Self::Init { .. } => Self::INIT_CODE,
             Self::Generic { .. } => Self::GENERIC_CODE,
+            Self::Policy { .. } => Self::POLICY_CODE,
         }
     }
 }
@@ -191,6 +207,14 @@ impl std::fmt::Display for ConfigError {
                  group named `version` (spelled `(?<version>…)`), and the file must be a \
                  normalized repo-relative path",
                 Self::GENERIC_CODE
+            ),
+            Self::Policy { entry, reason } => write!(
+                f,
+                "[{}] invalid `[[policy]]` entry {entry:?}: {reason} — a gate names a unique \
+                 `id` and a `kind` (freeze with `start`/`end` RFC 3339 UTC timestamps, \
+                 min-bump with `min`, max-bump with `max`, hold) with `packages` globs where \
+                 the kind selects packages",
+                Self::POLICY_CODE
             ),
         }
     }

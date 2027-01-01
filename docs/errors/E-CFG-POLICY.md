@@ -1,0 +1,56 @@
+# E-CFG-POLICY
+
+**Code:** `E-CFG-POLICY` · **Area:** config (M12 step 1, ADR-0068) ·
+**Raised by:** `halyard_config::resolve` (the `[[policy]]` gates)
+
+## What it means
+
+A `[[policy]]` entry does not fit its documented grammar. One entry is
+one release gate evaluated by `halyard check --gates` against the
+pending plan (AGENTS.md M12 step 1: release gates as code).
+
+## Cause
+
+- the `id` is missing, empty, carries whitespace, or repeats an earlier
+  gate's `id`;
+- the `kind` is missing or is not one of `freeze`, `min-bump`,
+  `max-bump`, `hold`;
+- a `freeze` gate has a `start` or `end` that is not a strict RFC 3339
+  UTC timestamp (`YYYY-MM-DDTHH:MM:SSZ`), has `start >= end`, or carries
+  `packages`/`min`/`max` (a freeze is workspace-wide, half-open
+  `[start, end)`);
+- a `min-bump` gate lacks `min` or `packages`, or carries
+  `start`/`end`/`max`;
+- a `max-bump` gate lacks `max` or `packages`, or carries
+  `start`/`end`/`min`;
+- a `hold` gate lacks `packages`, or carries `start`/`end`/`min`/`max`;
+- any `packages` entry is an empty string.
+
+## Fix
+
+Give each gate a unique `id`, one `kind`, and only that kind's fields:
+
+```toml
+[[policy]]
+id = "code-freeze"
+kind = "freeze"
+start = "2026-12-20T00:00:00Z"
+end = "2027-01-04T00:00:00Z"
+
+[[policy]]
+id = "core-minor"
+kind = "min-bump"
+packages = ["core-*"]
+min = "minor"
+
+[[policy]]
+id = "pinned"
+kind = "hold"
+packages = ["pinned-*"]
+```
+
+## Command
+
+```bash
+halyard check --gates
+```

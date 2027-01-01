@@ -38,6 +38,8 @@
 //!   with the dev-cycle exemption (§6.6, M1.7).
 //! * [`affected`] — the affected-package selector: the pure
 //!   transitive-dependent closure over the reverse edges (§16.3, M10).
+//! * [`policy`] — release gates as code: the `[[policy]]` gate
+//!   evaluation over the pending plan (M12 step 1, ADR-0068).
 //! * [`tool_graph`] — the Turborepo/Nx/Bazel graph helpers: parse the
 //!   tools' emitted graphs and reconcile them against the workspace
 //!   graph (M10 step 3, ADR-0066).
@@ -63,6 +65,7 @@ pub mod lockfile;
 pub mod package;
 pub mod plan;
 pub mod planner;
+pub mod policy;
 pub mod reason;
 pub mod release_state;
 pub mod rewrite;

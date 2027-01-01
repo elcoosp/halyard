@@ -120,6 +120,9 @@ pub struct ResolvedConfig {
     /// exactly one named `version` capture group; names and files are
     /// unique).
     pub generic: Vec<halyard_core::discover::GenericFileSpec>,
+    /// Release gates as code (M12 step 1, ADR-0068): the validated
+    /// `[[policy]]` gates, in configuration order.
+    pub policy_gates: Vec<halyard_core::policy::PolicyGate>,
 }
 
 impl ResolvedConfig {
@@ -273,6 +276,7 @@ fn merge_into(lower: &mut HalyardConfig, higher: HalyardConfig) {
     lower.package.extend(higher.package);
     lower.link.extend(higher.link);
     lower.generic.extend(higher.generic);
+    lower.policy.extend(higher.policy);
 }
 
 /// Merges the `[repo]` section.
@@ -578,6 +582,7 @@ fn materialize(effective: HalyardConfig) -> Result<ResolvedConfig, ConfigError> 
         packages: effective.package,
         links: effective.link,
         generic: generic_specs_of(&effective.generic)?,
+        policy_gates: policy_gates_of(&effective.policy)?,
     })
 }
 
@@ -730,4 +735,156 @@ pub fn config_hash(resolved: &ResolvedConfig) -> String {
         "blake3:{}",
         halyard_core::blake3_hex(halyard_core::canonical_json(&value).as_bytes())
     )
+}
+
+/// Validates the `[[policy]]` entries (M12 step 1, ADR-0068) into the
+/// engine's [`halyard_core::policy::PolicyGate`] list. Fail-closed: a
+/// gate the evaluator could misread never resolves.
+fn policy_gates_of(
+    entries: &[crate::model::PolicyCfg],
+) -> Result<Vec<halyard_core::policy::PolicyGate>, ConfigError> {
+    use halyard_core::policy::PolicyGate;
+    let mut seen: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+    let mut gates = Vec::with_capacity(entries.len());
+    for (index, entry) in entries.iter().enumerate() {
+        let label = entry
+            .id
+            .clone()
+            .filter(|id| !id.trim().is_empty())
+            .unwrap_or_else(|| format!("policy[{index}]"));
+        let Some(id) = entry
+            .id
+            .as_deref()
+            .map(str::trim)
+            .filter(|id| !id.is_empty())
+        else {
+            return Err(policy_fail(&label, "`id` is required"));
+        };
+        if id.contains(char::is_whitespace) {
+            return Err(policy_fail(&label, "`id` must not contain whitespace"));
+        }
+        if !seen.insert(id.to_owned()) {
+            return Err(policy_fail(&label, "duplicate `id`"));
+        }
+        let kind = policy_kind_of(entry, &label)?;
+        gates.push(PolicyGate {
+            id: id.to_owned(),
+            kind,
+        });
+    }
+    Ok(gates)
+}
+
+/// One `[[policy]]` entry's error, labelled with its id (or its index
+/// when the id itself is what is missing).
+fn policy_fail(label: &str, reason: &str) -> ConfigError {
+    ConfigError::Policy {
+        entry: label.to_owned(),
+        reason: reason.to_owned(),
+    }
+}
+
+/// Validates one `[[policy]]` entry's `kind` and its kind-specific
+/// fields (each kind rejects the fields it does not use).
+fn policy_kind_of(
+    entry: &crate::model::PolicyCfg,
+    label: &str,
+) -> Result<halyard_core::policy::GateKind, ConfigError> {
+    use crate::model::{BumpLevel, PolicyKindCfg};
+    use halyard_core::plan::Bump;
+    use halyard_core::policy::GateKind;
+    let bump_of = |level: BumpLevel| match level {
+        BumpLevel::None => Bump::None,
+        BumpLevel::Patch => Bump::Patch,
+        BumpLevel::Minor => Bump::Minor,
+        BumpLevel::Major => Bump::Major,
+    };
+    let Some(kind) = entry.kind else {
+        return Err(policy_fail(
+            label,
+            "`kind` is required (freeze | min-bump | max-bump | hold)",
+        ));
+    };
+    let packages: Vec<String> = entry.packages.iter().map(|p| p.trim().to_owned()).collect();
+    if packages.iter().any(String::is_empty) {
+        return Err(policy_fail(
+            label,
+            "`packages` entries must be non-empty globs",
+        ));
+    }
+    let timed = entry.start.is_some() || entry.end.is_some();
+    let bounded = entry.min.is_some() || entry.max.is_some();
+    match kind {
+        PolicyKindCfg::Freeze => {
+            if !packages.is_empty() || bounded {
+                return Err(policy_fail(
+                    label,
+                    "a freeze gate takes only `start`/`end` (no `packages`/`min`/`max`)",
+                ));
+            }
+            let parse = |field: &str, value: Option<&str>| {
+                value
+                    .and_then(halyard_core::policy::parse_rfc3339_utc)
+                    .ok_or_else(|| {
+                        policy_fail(
+                            label,
+                            &format!(
+                                "`{field}` must be an RFC 3339 UTC timestamp (YYYY-MM-DDTHH:MM:SSZ)"
+                            ),
+                        )
+                    })
+            };
+            let start = parse("start", entry.start.as_deref())?;
+            let end = parse("end", entry.end.as_deref())?;
+            if start >= end {
+                return Err(policy_fail(label, "`start` must be before `end`"));
+            }
+            Ok(GateKind::Freeze { start, end })
+        }
+        PolicyKindCfg::MinBump => {
+            if timed || entry.max.is_some() {
+                return Err(policy_fail(
+                    label,
+                    "a min-bump gate takes only `packages` and `min`",
+                ));
+            }
+            if packages.is_empty() {
+                return Err(policy_fail(label, "`packages` must name at least one glob"));
+            }
+            let Some(min) = entry.min else {
+                return Err(policy_fail(label, "`min` is required for min-bump"));
+            };
+            Ok(GateKind::MinBump {
+                packages,
+                min: bump_of(min),
+            })
+        }
+        PolicyKindCfg::MaxBump => {
+            if timed || entry.min.is_some() {
+                return Err(policy_fail(
+                    label,
+                    "a max-bump gate takes only `packages` and `max`",
+                ));
+            }
+            if packages.is_empty() {
+                return Err(policy_fail(label, "`packages` must name at least one glob"));
+            }
+            let Some(max) = entry.max else {
+                return Err(policy_fail(label, "`max` is required for max-bump"));
+            };
+            Ok(GateKind::MaxBump {
+                packages,
+                max: bump_of(max),
+            })
+        }
+        PolicyKindCfg::Hold => {
+            if timed || bounded {
+                return Err(policy_fail(label, "a hold gate takes only `packages`"));
+            }
+            if packages.is_empty() {
+                return Err(policy_fail(label, "`packages` must name at least one glob"));
+            }
+            Ok(GateKind::Hold { packages })
+        }
+    }
 }

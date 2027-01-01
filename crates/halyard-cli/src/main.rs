@@ -292,6 +292,13 @@ enum Command {
         /// Exit 3 when a release is pending (§15.4 exit codes).
         #[arg(long)]
         exit_code: bool,
+        /// Evaluate the `[[policy]]` release gates as code (M12 step 1,
+        /// ADR-0068) against the pending plan and the current clock:
+        /// freeze windows, min-bump, max-bump and hold gates, each with
+        /// its pass/fail verdict. Exits 1 when any gate fails, 0 when
+        /// they all pass; the report always prints first.
+        #[arg(long, conflicts_with_all = ["commits", "pr_title", "comment"])]
+        gates: bool,
     },
     /// The affected-package selector (§16.3, M10 step 1, ADR-0032): the
     /// packages a change touches — directly (pending commits since the
@@ -751,14 +758,19 @@ fn main() -> ExitCode {
     }
 }
 
+/// Applies `-C <dir>` before anything else runs (§16.2).
+fn apply_cwd(dir: &std::path::Path) -> Result<(), CliError> {
+    std::env::set_current_dir(dir).map_err(|error| {
+        CliError::new(
+            "E-CLI-CWD",
+            format!("cannot change directory to {}: {error}", dir.display()),
+        )
+    })
+}
+
 fn run(cli: &Cli, profiler: &mut Profiler) -> Result<ExitCode, CliError> {
     if let Some(dir) = &cli.cwd {
-        std::env::set_current_dir(dir).map_err(|e| {
-            CliError::new(
-                "E-CLI-CWD",
-                format!("cannot change directory to {}: {e}", dir.display()),
-            )
-        })?;
+        apply_cwd(dir)?;
     }
     match &cli.command {
         Command::Plan { json, package } => {
@@ -816,13 +828,16 @@ fn run(cli: &Cli, profiler: &mut Profiler) -> Result<ExitCode, CliError> {
             commits,
             comment,
             exit_code,
+            gates,
         } => cmd_check(
             cli,
             profiler,
             pr_title.as_deref(),
-            *commits,
-            *comment,
-            *exit_code,
+            CheckFlags {
+                mode: CheckMode::of(*commits, *gates),
+                comment: *comment,
+                exit_code: *exit_code,
+            },
         ),
         Command::Status => {
             cmd_status(cli, profiler)?;
@@ -4305,17 +4320,52 @@ fn render_action_run(
 /// posts its diagnosis too, then still fails the command. Live-only:
 /// without credentials the decline is honest (`E-CLI-COMMENT`), never a
 /// pretended post.
+/// Which `halyard check` mode runs (`--gates` and `--commits` are
+/// mutually exclusive with each other and with the title lint).
+#[derive(Clone, Copy, Debug)]
+enum CheckMode {
+    /// The title lint (`--pr-title`) or the pending-release summary.
+    Title,
+    /// `--commits`: lint the pending history's own subjects.
+    Commits,
+    /// `--gates`: evaluate the `[[policy]]` release gates.
+    Gates,
+}
+
+impl CheckMode {
+    /// The mode the parsed flags select (`--gates` wins over
+    /// `--commits`, which clap already refuses together).
+    fn of(commits: bool, gates: bool) -> Self {
+        if gates {
+            Self::Gates
+        } else if commits {
+            Self::Commits
+        } else {
+            Self::Title
+        }
+    }
+}
+
+/// The modes and exits of `halyard check`, in one flag set.
+#[derive(Clone, Copy, Debug)]
+struct CheckFlags {
+    /// Which mode runs.
+    mode: CheckMode,
+    /// `--comment`: post the verdict to the PR under review.
+    comment: bool,
+    /// `--exit-code`: exit 3 when a release is pending.
+    exit_code: bool,
+}
+
 fn cmd_check(
     cli: &Cli,
     profiler: &mut Profiler,
     pr_title: Option<&str>,
-    commits: bool,
-    comment: bool,
-    exit_code: bool,
+    flags: CheckFlags,
 ) -> Result<ExitCode, CliError> {
     // The comment mode needs a verdict to post — refused fail-closed
     // before any forge contact (the fix names the missing flag).
-    if comment && pr_title.is_none() {
+    if flags.comment && pr_title.is_none() {
         return Err(CliError::new(
             "E-CLI-COMMENT",
             "`check --comment` posts the verdict of a linted title, but no title was given — \
@@ -4326,17 +4376,20 @@ fn cmd_check(
     let plan = plan_from_context(&context, profiler)?;
     let pending = !plan.releases.is_empty();
     let plan_config: PlanConfig = context.config.plan_config();
-    if commits {
+    if matches!(flags.mode, CheckMode::Gates) {
+        return render_policy_gates(cli, &context, &plan);
+    }
+    if matches!(flags.mode, CheckMode::Commits) {
         let rows = check::pending_commit_rows(
             &context.discovery.workspace,
             context.history.digest(),
             &plan_config,
         );
-        return render_commits_lint(cli, &rows, &plan_config, pending, exit_code);
+        return render_commits_lint(cli, &rows, &plan_config, pending, flags.exit_code);
     }
     let Some(title) = pr_title else {
         render_check_pending(cli, &plan, pending)?;
-        return Ok(pending_exit(exit_code, pending));
+        return Ok(pending_exit(flags.exit_code, pending));
     };
     // The single classification (the exit wording and the posted
     // comment share one source, check.rs), then one comment post before
@@ -4347,7 +4400,7 @@ fn cmd_check(
         check::TitleClassification::Accepted(lint) => check::predict(&plan, lint, &plan_config),
         check::TitleClassification::Rejected(_) => Vec::new(),
     };
-    let comment_outcome = if comment {
+    let comment_outcome = if flags.comment {
         Some(run_check_comment(&check::comment_input(
             title,
             &classification,
@@ -4371,7 +4424,58 @@ fn cmd_check(
             )?;
         }
     }
-    Ok(pending_exit(exit_code, pending))
+    Ok(pending_exit(flags.exit_code, pending))
+}
+
+/// The `check --gates` render (M12 step 1, ADR-0068): evaluates the
+/// validated `[[policy]]` gates against the pending plan and the
+/// current clock, prints the report in every format (observability
+/// first — the failing gate is visible even in JSON), then exits 1
+/// when any gate failed and 0 when every gate passed.
+fn render_policy_gates(
+    cli: &Cli,
+    context: &Context,
+    plan: &halyard_core::Plan,
+) -> Result<ExitCode, CliError> {
+    if context.config.policy_gates.is_empty() {
+        return Err(CliError::new(
+            "E-CLI-GATES",
+            "`check --gates` found no `[[policy]]` gates to evaluate — add at least one gate \
+             (freeze | min-bump | max-bump | hold) to halyard.toml (fail-closed: a gate that \
+             tests nothing is not a pass)",
+        ));
+    }
+    let workspace = &context.discovery.workspace;
+    let names: Vec<&str> = workspace
+        .packages()
+        .iter()
+        .filter_map(|package| workspace.interner().get(package.name))
+        .collect();
+    let now_unix = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_err(|error| {
+            CliError::new(
+                "E-CLI-GATES",
+                format!("the system clock is before the Unix epoch ({error}) — no gate can be evaluated against it"),
+            )
+        })?
+        .as_secs();
+    let report = halyard_core::policy::evaluate(
+        &context.config.policy_gates,
+        &names,
+        &plan.releases,
+        now_unix,
+    );
+    match cli.format {
+        Format::Json => print_pretty_json(&render::policy_report_json(&report))?,
+        Format::Gha => print!("{}", render::policy_report_gha(&report)),
+        Format::Human => print!("{}", render::policy_report_human(&report)),
+    }
+    Ok(if report.passed {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::from(1)
+    })
 }
 
 /// The pending-releases render (the no-title path).

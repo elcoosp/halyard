@@ -1,0 +1,219 @@
+//! CLI `check --gates` e2e (M12 step 1, ADR-0068): the `[[policy]]`
+//! release gates as code — the four gate kinds evaluated against a
+//! real pending plan, the fail-closed selector, the exit code and the
+//! three report formats.
+
+use std::process::Command;
+
+use halyard_test_support::{CommitSpec, GitFixture};
+
+type BoxError = Box<dyn std::error::Error>;
+
+fn fixture_dir(label: &str) -> Result<std::path::PathBuf, BoxError> {
+    let dir = std::env::temp_dir().join(format!(
+        "halyard-cli-policy-gates-{label}-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir)?;
+    Ok(dir)
+}
+
+/// One crate at `1.0.0` tagged `v1.0.0` — releases after the tag are
+/// pending. `halyard.toml` is committed before the tag so the config
+/// itself is never pending.
+fn build_workspace(label: &str, config: &str) -> Result<GitFixture, BoxError> {
+    let dir = fixture_dir(label)?;
+    let mut fx = GitFixture::init_in(&dir)?;
+    fx.write("halyard.toml", config)?;
+    fx.commit_with(&CommitSpec::files(
+        vec![
+            (
+                "Cargo.toml".to_owned(),
+                "[package]\nname = \"solo\"\nversion = \"1.0.0\"\nedition = \"2021\"\n".to_owned(),
+            ),
+            (
+                "src/lib.rs".to_owned(),
+                "pub const C: usize = 1;\n".to_owned(),
+            ),
+        ],
+        "chore: scaffold the crate",
+    ))?;
+    fx.tag_annotated("v1.0.0", "solo v1.0.0")?;
+    Ok(fx)
+}
+
+fn halyard(root: &std::path::Path, args: &[&str]) -> Result<(u8, String), BoxError> {
+    let out = Command::new(env!("CARGO_BIN_EXE_halyard"))
+        .arg("-C")
+        .arg(root)
+        .args(args)
+        .env("NO_COLOR", "1")
+        .env_remove("GITHUB_HEAD_REF")
+        .output()?;
+    let text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let code = u8::try_from(out.status.code().unwrap_or_default()).unwrap_or_default();
+    Ok((code, text))
+}
+
+/// A `feat` commit on the tagged crate: one pending minor release.
+fn pending_feat(fx: &mut GitFixture) -> Result<(), BoxError> {
+    fx.commit_with(&CommitSpec::files(
+        vec![(
+            "src/lib.rs".to_owned(),
+            "pub const C: usize = 2;\n".to_owned(),
+        )],
+        "feat: grow the surface",
+    ))?;
+    Ok(())
+}
+
+#[test]
+fn a_freeze_window_covering_now_fails_while_a_pending_release_exists() -> Result<(), BoxError> {
+    let mut fx = build_workspace(
+        "freeze-active",
+        "[[policy]]\nid = \"code-freeze\"\nkind = \"freeze\"\nstart = \"2020-01-01T00:00:00Z\"\nend = \"2999-01-01T00:00:00Z\"\n",
+    )?;
+    pending_feat(&mut fx)?;
+    let (code, text) = halyard(fx.root(), &["check", "--gates", "--format", "json"])?;
+    assert_eq!(code, 1, "a failed gate exits 1: {text}");
+    assert!(
+        text.contains("\"schema\": \"halyard-policy/v1\""),
+        "the report carries its schema: {text}"
+    );
+    assert!(
+        text.contains("\"passed\": false"),
+        "the aggregate verdict is false: {text}"
+    );
+    assert!(
+        text.contains("\"kind\": \"freeze\""),
+        "the gate kind rides: {text}"
+    );
+    assert!(
+        text.contains("\"solo\""),
+        "the blocked release is the subject: {text}"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_freeze_window_outside_now_passes() -> Result<(), BoxError> {
+    let mut fx = build_workspace(
+        "freeze-past",
+        "[[policy]]\nid = \"old-freeze\"\nkind = \"freeze\"\nstart = \"2020-01-01T00:00:00Z\"\nend = \"2020-01-15T00:00:00Z\"\n",
+    )?;
+    pending_feat(&mut fx)?;
+    let (code, text) = halyard(fx.root(), &["check", "--gates"])?;
+    assert_eq!(code, 0, "an inactive window passes: {text}");
+    assert!(
+        text.contains("pass freeze `old-freeze`"),
+        "the human row names the gate and its verdict: {text}"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_hold_gate_fails_a_pending_release_and_passes_without_one() -> Result<(), BoxError> {
+    let mut fx = build_workspace(
+        "hold",
+        "[[policy]]\nid = \"pinned\"\nkind = \"hold\"\npackages = [\"solo\"]\n",
+    )?;
+    let (code, text) = halyard(fx.root(), &["check", "--gates"])?;
+    assert_eq!(code, 0, "nothing pending: the hold gate passes: {text}");
+    pending_feat(&mut fx)?;
+    let (code, text) = halyard(fx.root(), &["check", "--gates", "--format", "json"])?;
+    assert_eq!(code, 1, "a held package refusing to release fails: {text}");
+    assert!(
+        text.contains("\"id\": \"pinned\""),
+        "the failing gate is named: {text}"
+    );
+    assert!(
+        text.contains("\"kind\": \"hold\""),
+        "the kind is named: {text}"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_min_bump_gate_fails_a_patch_when_minor_is_the_floor() -> Result<(), BoxError> {
+    let mut fx = build_workspace(
+        "min-bump",
+        "[[policy]]\nid = \"core-minor\"\nkind = \"min-bump\"\npackages = [\"solo\"]\nmin = \"major\"\n",
+    )?;
+    pending_feat(&mut fx)?;
+    let (code, text) = halyard(fx.root(), &["check", "--gates", "--format", "json"])?;
+    assert_eq!(code, 1, "minor under a major floor fails: {text}");
+    assert!(
+        text.contains("\"detail\": \"1 release(s) below major: solo\""),
+        "the failing release is named in the detail: {text}"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_max_bump_gate_fails_a_minor_when_patch_is_the_ceiling() -> Result<(), BoxError> {
+    let mut fx = build_workspace(
+        "max-bump",
+        "[[policy]]\nid = \"sdk-ceiling\"\nkind = \"max-bump\"\npackages = [\"solo\"]\nmax = \"patch\"\n",
+    )?;
+    pending_feat(&mut fx)?;
+    let (code, text) = halyard(fx.root(), &["check", "--gates", "--format", "gha"])?;
+    assert_eq!(code, 1, "minor over a patch ceiling fails: {text}");
+    assert!(
+        text.contains("## halyard check (policy gates)"),
+        "the gha summary renders: {text}"
+    );
+    assert!(
+        text.contains("::error title=policy gate sdk-ceiling::"),
+        "the failed gate annotates the job: {text}"
+    );
+    Ok(())
+}
+
+#[test]
+fn an_unmatched_selector_fails_closed() -> Result<(), BoxError> {
+    let mut fx = build_workspace(
+        "unmatched",
+        "[[policy]]\nid = \"ghost\"\nkind = \"hold\"\npackages = [\"no-such-package\"]\n",
+    )?;
+    pending_feat(&mut fx)?;
+    let (code, text) = halyard(fx.root(), &["check", "--gates", "--format", "json"])?;
+    assert_eq!(
+        code, 1,
+        "a selector matching nothing fails the gate: {text}"
+    );
+    assert!(
+        text.contains("\"passed\": false"),
+        "the verdict is a failure: {text}"
+    );
+    assert!(
+        text.contains("no-such-package"),
+        "the unmatched pattern is named: {text}"
+    );
+    Ok(())
+}
+
+#[test]
+fn no_configured_gates_is_a_refusal_not_a_pass() -> Result<(), BoxError> {
+    let fx = build_workspace("no-gates", "")?;
+    let (code, text) = halyard(fx.root(), &["--format", "json", "check", "--gates"])?;
+    assert_eq!(code, 1, "an empty policy cannot pass: {text}");
+    let value: serde_json::Value = serde_json::from_str(text.trim())?;
+    assert_eq!(
+        value
+            .get("error")
+            .and_then(|error| error.get("code"))
+            .and_then(serde_json::Value::as_str),
+        Some("E-CLI-GATES"),
+        "the refusal carries its stable code: {text}"
+    );
+    assert!(
+        text.contains("fail-closed"),
+        "the refusal explains the fail-closed rule: {text}"
+    );
+    Ok(())
+}

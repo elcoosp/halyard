@@ -44,6 +44,53 @@ pub struct HalyardConfig {
     /// no manifest grammar covers.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub generic: Vec<GenericCfg>,
+    /// Release gates as code (`[[policy]]`, M12 step 1, ADR-0068).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub policy: Vec<PolicyCfg>,
+}
+
+/// One `[[policy]]` release gate (M12 step 1, ADR-0068): a declarative
+/// gate over the pending plan, validated into a
+/// [`halyard_core::policy::PolicyGate`] at resolve time.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema-gen", derive(schemars::JsonSchema))]
+pub struct PolicyCfg {
+    /// Stable gate id (required, unique across entries).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+    /// Gate kind: `freeze` | `min-bump` | `max-bump` | `hold`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<PolicyKindCfg>,
+    /// Freeze window start, RFC 3339 UTC (`YYYY-MM-DDTHH:MM:SSZ`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start: Option<String>,
+    /// Freeze window end, RFC 3339 UTC (`YYYY-MM-DDTHH:MM:SSZ`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub end: Option<String>,
+    /// Package-name globs the gate selects (`min-bump`/`max-bump`/`hold`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub packages: Vec<String>,
+    /// Minimum bump (`min-bump`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min: Option<BumpLevel>,
+    /// Maximum bump (`max-bump`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max: Option<BumpLevel>,
+}
+
+/// The `[[policy]] kind` values (kebab-case in the config).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema-gen", derive(schemars::JsonSchema))]
+#[serde(rename_all = "kebab-case")]
+pub enum PolicyKindCfg {
+    /// No release inside the `[start, end)` UTC window.
+    Freeze,
+    /// Selected packages, when releasing, must convey at least `min`.
+    MinBump,
+    /// Selected packages, when releasing, must not exceed `max`.
+    MaxBump,
+    /// Selected packages must not release.
+    Hold,
 }
 
 /// `[repo]` section.

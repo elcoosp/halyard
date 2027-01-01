@@ -4231,3 +4231,38 @@ Status values: `not started` / `partial` / `done` / `blocked`.
   the 200-crate test's imports were cfg(unix)-gated (windows build
   break; ungated, only the symlink test stays unix-only), and the
   read-vs-walk error precedence change is recorded in ADR-0067.
+
+### 2027-01-01 — M12 step 1: release gates as code on `halyard check` (ADR-0068)
+
+- **The gate engine (`halyard-core::policy`).** A pure function:
+  `evaluate(gates, workspace_packages, releases, now_unix) → PolicyReport`.
+  No I/O, no clock read inside — the tests pin `now_unix` literally, so
+  the whole evaluator is offline-testable (the M12 row's "policy
+  conformance tests"). Four declarative gate kinds: `freeze`
+  (`start`/`end` strict RFC 3339 UTC, half-open `[start, end)`, passes
+  with no pending release), `min-bump`, `max-bump` over `packages`
+  globs, and `hold`. A selector pattern that matches no workspace
+  package fails its gate (fail-closed: a typo'd glob must not silently
+  gate nothing). The report is `{ now_unix, passed, gates: [{ id, kind,
+  passed, subjects, detail }] }`, one deterministic sentence per gate.
+- **The config surface (`[[policy]]`, `E-CFG-POLICY`).** Six fields
+  (`id`, `kind`, `start`, `end`, `packages`, `min`, `max`), validated
+  fail-closed at resolve: unique non-empty id, a kind, only that kind's
+  fields, RFC 3339 UTC freeze bounds with `start < end`. The loader
+  schema gained `policy` + `policy.element`, and the frozen config
+  JSON schema was regenerated (`schemas/halyard-config-v1.json`).
+- **The CLI surface (`halyard check --gates`, `E-CLI-GATES`).** Prints
+  the report in all three formats — human table, `halyard-policy/v1`
+  JSON, GHA summary with an `::error` annotation per failed gate — then
+  exits 1 when any gate failed and 0 when they all passed. An empty
+  `[[policy]]` refuses (`E-CLI-GATES`): a gate run that tested nothing
+  is not a pass.
+- **Deferred, recorded.** CEL expression gates, required checks,
+  CODEOWNERS approval and the vuln scan stay open M12 steps (they need
+  the forge and network surfaces); ADR-0068 records the pure
+  clock-injected shape they land in.
+- **Tests.** 6 policy unit tests (`halyard-core`), 12 config resolve
+  tests, 7 CLI e2e tests (freeze active/past, hold pass/fail, min-bump
+  floor, max-bump ceiling, unmatched selector fail-closed, empty policy
+  refusal) across the three formats. Blind review + mutation checks
+  recorded in the session log.

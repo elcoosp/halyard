@@ -1,0 +1,617 @@
+//! Release gates as code (M12 step 1, ADR-0068): the pure evaluation of
+//! the configured `[[policy]]` gates over the pending plan.
+//!
+//! Four declarative gate kinds, each a pure predicate over the plan's
+//! releases, the workspace package names and an explicit `now` clock
+//! input (§4 — the shell reads the system clock and passes it in, so the
+//! engine itself is deterministic given its inputs):
+//!
+//! - `freeze` — no release may be cut inside the `[start, end)` UTC
+//!   window;
+//! - `min-bump` — selected packages, when releasing, must convey at
+//!   least the `min` bump;
+//! - `max-bump` — selected packages must not exceed the `max` bump;
+//! - `hold` — selected packages must not release at all.
+//!
+//! Package selection is the shared [`crate::glob`] matcher over package
+//! names (`core`, `halyard-*`). A pattern that matches no workspace
+//! package **fails** its gate (fail-closed: a typo'd selector must not
+//! silently pass as vacuous). A gate with nothing to judge — a freeze
+//! window with no pending release, a bump gate with no matching release
+//! — passes and says so in its detail.
+//!
+//! Time is RFC 3339 UTC (`YYYY-MM-DDTHH:MM:SSZ`), parsed/formatted with
+//! plain civil-date arithmetic (no clock or timezone dependency; the
+//! grammar is the one the config documents).
+
+use crate::plan::{Bump, PlanRelease};
+
+/// One configured release gate.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+pub struct PolicyGate {
+    /// Stable gate id (unique in the configuration, printed in reports).
+    pub id: String,
+    /// The gate's kind and parameters.
+    pub kind: GateKind,
+}
+
+/// The four gate kinds the engine evaluates.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+pub enum GateKind {
+    /// No release inside `[start, end)` (Unix seconds, UTC).
+    Freeze {
+        /// Window start (inclusive).
+        start: u64,
+        /// Window end (exclusive).
+        end: u64,
+    },
+    /// Selected packages, when releasing, must convey at least `min`.
+    MinBump {
+        /// Package-name globs.
+        packages: Vec<String>,
+        /// Minimum bump level.
+        min: Bump,
+    },
+    /// Selected packages, when releasing, must not exceed `max`.
+    MaxBump {
+        /// Package-name globs.
+        packages: Vec<String>,
+        /// Maximum bump level.
+        max: Bump,
+    },
+    /// Selected packages must not release.
+    Hold {
+        /// Package-name globs.
+        packages: Vec<String>,
+    },
+}
+
+impl GateKind {
+    /// The stable kind name the report prints.
+    pub fn name(&self) -> &'static str {
+        match self {
+            Self::Freeze { .. } => "freeze",
+            Self::MinBump { .. } => "min-bump",
+            Self::MaxBump { .. } => "max-bump",
+            Self::Hold { .. } => "hold",
+        }
+    }
+
+    /// The package globs the gate selects by (`None` for `freeze`,
+    /// which is workspace-wide).
+    fn packages(&self) -> Option<&[String]> {
+        match self {
+            Self::Freeze { .. } => None,
+            Self::MinBump { packages, .. }
+            | Self::MaxBump { packages, .. }
+            | Self::Hold { packages } => Some(packages),
+        }
+    }
+}
+
+/// One gate's verdict.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GateVerdict {
+    /// The configured gate id.
+    pub id: String,
+    /// The kind name (`freeze`, `min-bump`, `max-bump`, `hold`).
+    pub kind: &'static str,
+    /// Whether the gate passes.
+    pub passed: bool,
+    /// The packages the verdict is about (the failing release rows on a
+    /// failure; empty when the gate passed without a subject).
+    pub subjects: Vec<String>,
+    /// One deterministic sentence for the report.
+    pub detail: String,
+}
+
+/// The whole evaluation: one verdict per configured gate plus the
+/// aggregate.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PolicyReport {
+    /// The clock input the evaluation used (Unix seconds, UTC).
+    pub now_unix: u64,
+    /// Verdicts in configuration order.
+    pub gates: Vec<GateVerdict>,
+    /// True when every gate passed (`true` for an empty configuration —
+    /// nothing configured gates nothing).
+    pub passed: bool,
+}
+
+/// Evaluates `gates` over the plan's `releases`, the workspace's
+/// `workspace_packages` (for fail-closed selector validation) at
+/// `now_unix`.
+#[must_use]
+pub fn evaluate(
+    gates: &[PolicyGate],
+    workspace_packages: &[&str],
+    releases: &[PlanRelease],
+    now_unix: u64,
+) -> PolicyReport {
+    let verdicts: Vec<GateVerdict> = gates
+        .iter()
+        .map(|gate| evaluate_one(gate, workspace_packages, releases, now_unix))
+        .collect();
+    PolicyReport {
+        now_unix,
+        passed: verdicts.iter().all(|verdict| verdict.passed),
+        gates: verdicts,
+    }
+}
+
+/// Evaluates one gate.
+fn evaluate_one(
+    gate: &PolicyGate,
+    workspace_packages: &[&str],
+    releases: &[PlanRelease],
+    now_unix: u64,
+) -> GateVerdict {
+    let (passed, subjects, detail) = match &gate.kind {
+        GateKind::Freeze { start, end } => freeze_verdict(*start, *end, releases, now_unix),
+        _ => selection_verdict(gate, workspace_packages, releases),
+    };
+    GateVerdict {
+        id: gate.id.clone(),
+        kind: gate.kind.name(),
+        passed,
+        subjects,
+        detail,
+    }
+}
+
+/// The `freeze` verdict: the half-open `[start, end)` window blocks any
+/// pending release; with nothing pending the gate passes.
+fn freeze_verdict(
+    start: u64,
+    end: u64,
+    releases: &[PlanRelease],
+    now_unix: u64,
+) -> (bool, Vec<String>, String) {
+    if releases.is_empty() {
+        return (true, Vec::new(), "no pending release to freeze".to_owned());
+    }
+    if now_unix >= start && now_unix < end {
+        let subjects: Vec<String> = releases.iter().map(|r| r.package.clone()).collect();
+        return (
+            false,
+            subjects,
+            format!(
+                "freeze window {} .. {} is active; {} pending release(s) blocked",
+                format_rfc3339_utc(start),
+                format_rfc3339_utc(end),
+                releases.len()
+            ),
+        );
+    }
+    let detail = if now_unix < start {
+        format!("the freeze window opens {}", format_rfc3339_utc(start))
+    } else {
+        format!("the freeze window ended {}", format_rfc3339_utc(end))
+    };
+    (true, Vec::new(), detail)
+}
+
+/// The selector gates (`min-bump`, `max-bump`, `hold`): validate every
+/// pattern against the workspace fail-closed, then judge the selected
+/// releases.
+fn selection_verdict(
+    gate: &PolicyGate,
+    workspace_packages: &[&str],
+    releases: &[PlanRelease],
+) -> (bool, Vec<String>, String) {
+    let Some(patterns) = gate.kind.packages() else {
+        return (true, Vec::new(), "no condition".to_owned());
+    };
+    if let Some(unmatched) = patterns.iter().find(|pattern| {
+        !workspace_packages
+            .iter()
+            .any(|name| crate::glob::matches(pattern, name))
+    }) {
+        return (
+            false,
+            Vec::new(),
+            format!("package pattern {unmatched:?} matches no workspace package"),
+        );
+    }
+    let selected: Vec<&PlanRelease> = releases
+        .iter()
+        .filter(|release| {
+            patterns
+                .iter()
+                .any(|pattern| crate::glob::matches(pattern, &release.package))
+        })
+        .collect();
+    match &gate.kind {
+        GateKind::MinBump { min, .. } => bump_verdict(&selected, *min, &BumpOrder::AtLeast),
+        GateKind::MaxBump { max, .. } => bump_verdict(&selected, *max, &BumpOrder::AtMost),
+        GateKind::Hold { .. } => {
+            if selected.is_empty() {
+                return (true, Vec::new(), "no held package is releasing".to_owned());
+            }
+            let subjects: Vec<String> = selected
+                .iter()
+                .map(|release| release.package.clone())
+                .collect();
+            let detail = format!(
+                "{} held package(s) pending release: {}",
+                selected.len(),
+                join_names(&selected)
+            );
+            (false, subjects, detail)
+        }
+        GateKind::Freeze { .. } => (true, Vec::new(), "no condition".to_owned()),
+    }
+}
+
+/// Which side of `bound` a release may stray to.
+enum BumpOrder {
+    /// `min-bump`: releases at or above the bound pass; below fails.
+    AtLeast,
+    /// `max-bump`: releases at or below the bound pass; above fails.
+    AtMost,
+}
+
+/// The `min-bump` / `max-bump` verdict over the selected releases.
+fn bump_verdict(
+    selected: &[&PlanRelease],
+    bound: Bump,
+    order: &BumpOrder,
+) -> (bool, Vec<String>, String) {
+    let offending: Vec<&PlanRelease> = match order {
+        BumpOrder::AtLeast => selected
+            .iter()
+            .copied()
+            .filter(|release| release.bump < bound)
+            .collect(),
+        BumpOrder::AtMost => selected
+            .iter()
+            .copied()
+            .filter(|release| release.bump > bound)
+            .collect(),
+    };
+    let (word, side) = match order {
+        BumpOrder::AtLeast => ("below", "at or above"),
+        BumpOrder::AtMost => ("above", "at or below"),
+    };
+    if offending.is_empty() {
+        let detail = if selected.is_empty() {
+            "no selected package is releasing".to_owned()
+        } else {
+            format!(
+                "{} selected release(s) {side} {}",
+                selected.len(),
+                bump_name(bound)
+            )
+        };
+        return (true, Vec::new(), detail);
+    }
+    let subjects: Vec<String> = offending
+        .iter()
+        .map(|release| release.package.clone())
+        .collect();
+    let detail = format!(
+        "{} release(s) {word} {}: {}",
+        offending.len(),
+        bump_name(bound),
+        join_names(&offending)
+    );
+    (false, subjects, detail)
+}
+
+/// `a, b, c` (deterministic release order, capped for readability).
+fn join_names(releases: &[&PlanRelease]) -> String {
+    let mut names: Vec<&str> = releases.iter().map(|r| r.package.as_str()).collect();
+    names.sort_unstable();
+    if names.len() > 8 {
+        let first: Vec<&str> = names.iter().take(8).copied().collect();
+        format!("{} (+{} more)", first.join(", "), names.len() - 8)
+    } else {
+        names.join(", ")
+    }
+}
+
+/// The wire name of a bump level (`none` / `patch` / `minor` / `major`).
+fn bump_name(bump: Bump) -> &'static str {
+    match bump {
+        Bump::None => "none",
+        Bump::Patch => "patch",
+        Bump::Minor => "minor",
+        Bump::Major => "major",
+    }
+}
+
+/// Parses the documented RFC 3339 UTC grammar
+/// (`YYYY-MM-DDTHH:MM:SSZ`, year 1970–9999) into Unix seconds.
+#[must_use]
+pub fn parse_rfc3339_utc(text: &str) -> Option<u64> {
+    let bytes = text.as_bytes();
+    if bytes.len() != 20 {
+        return None;
+    }
+    let separator = |index: usize, byte: u8| bytes.get(index) == Some(&byte);
+    if !(separator(4, b'-')
+        && separator(7, b'-')
+        && separator(10, b'T')
+        && separator(13, b':')
+        && separator(16, b':')
+        && separator(19, b'Z'))
+    {
+        return None;
+    }
+    let num = |range: std::ops::Range<usize>| -> Option<i64> {
+        let part = text.get(range)?;
+        if !part.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        part.parse::<i64>().ok()
+    };
+    let year = num(0..4)?;
+    let month = num(5..7)?;
+    let day = num(8..10)?;
+    let hour = num(11..13)?;
+    let minute = num(14..16)?;
+    let second = num(17..19)?;
+    if year < 1970
+        || !(1..=12).contains(&month)
+        || day < 1
+        || day > days_in_month(year, month)
+        || hour > 23
+        || minute > 59
+        || second > 59
+    {
+        return None;
+    }
+    let days = days_from_civil(year, month, day);
+    let seconds = days * 86_400 + hour * 3_600 + minute * 60 + second;
+    u64::try_from(seconds).ok()
+}
+
+/// Formats Unix seconds as the RFC 3339 UTC spelling (`YYYY-MM-DDTHH:MM:SSZ`).
+#[must_use]
+pub fn format_rfc3339_utc(unix: u64) -> String {
+    let days = i64::try_from(unix / 86_400).unwrap_or(i64::MAX);
+    let rem = unix % 86_400;
+    let (year, month, day) = civil_from_days(days);
+    format!(
+        "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}Z",
+        rem / 3_600,
+        (rem % 3_600) / 60,
+        rem % 60
+    )
+}
+
+/// Days since 1970-01-01 for a civil date (Howard Hinnant's algorithm).
+fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
+    let year = if month <= 2 { year - 1 } else { year };
+    let era = if year >= 0 { year } else { year - 399 } / 400;
+    let yoe = year - era * 400;
+    let shifted_month = if month > 2 { month - 3 } else { month + 9 };
+    let doy = (153 * shifted_month + 2) / 5 + day - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + doe - 719_468
+}
+
+/// Civil date for days since 1970-01-01 (the inverse of
+/// [`days_from_civil`]).
+fn civil_from_days(days: i64) -> (i64, i64, i64) {
+    let z = days + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    (if month <= 2 { y + 1 } else { y }, month, day)
+}
+
+/// Days in `month` of `year` (Gregorian leap rule).
+fn days_in_month(year: i64, month: i64) -> i64 {
+    match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 => {
+            if (year % 4 == 0 && year % 100 != 0) || year % 400 == 0 {
+                29
+            } else {
+                28
+            }
+        }
+        _ => 0,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rfc3339_round_trips_the_documented_grammar() {
+        assert_eq!(parse_rfc3339_utc("1970-01-01T00:00:00Z"), Some(0));
+        assert_eq!(
+            parse_rfc3339_utc("2027-01-01T00:00:00Z"),
+            Some(1_798_761_600)
+        );
+        assert_eq!(
+            parse_rfc3339_utc("2024-02-29T12:34:56Z"),
+            Some(1_709_210_096)
+        );
+        assert_eq!(format_rfc3339_utc(1_798_761_600), "2027-01-01T00:00:00Z");
+        assert_eq!(format_rfc3339_utc(1_709_210_096), "2024-02-29T12:34:56Z");
+        for text in [
+            "2027-01-01",
+            "2027-01-01 00:00:00Z",
+            "2027-13-01T00:00:00Z",
+            "2027-02-29T00:00:00Z",
+            "2027-01-01T24:00:00Z",
+            "2027-01-01T00:00:00+00:00",
+            "not a date",
+        ] {
+            assert_eq!(parse_rfc3339_utc(text), None, "{text}");
+        }
+    }
+
+    #[test]
+    fn freeze_window_is_half_open_and_only_blocks_pending_releases() {
+        let gate = PolicyGate {
+            id: "winter".to_owned(),
+            kind: GateKind::Freeze {
+                start: 100,
+                end: 200,
+            },
+        };
+        let release = |package: &str, bump: Bump| PlanRelease {
+            package: package.to_owned(),
+            ecosystem: "cargo".to_owned(),
+            from: "0.1.0".to_owned(),
+            to: "0.2.0".to_owned(),
+            bump,
+            tag: format!("{package}-v0.2.0"),
+            reasons: Vec::new(),
+            changelog: None,
+            publish: None,
+        };
+        assert!(evaluate(std::slice::from_ref(&gate), &[], &[], 150).passed);
+        assert!(
+            evaluate(
+                std::slice::from_ref(&gate),
+                &[],
+                &[release("core", Bump::Minor)],
+                99
+            )
+            .passed
+        );
+        assert!(
+            !evaluate(
+                std::slice::from_ref(&gate),
+                &[],
+                &[release("core", Bump::Minor)],
+                100
+            )
+            .passed
+        );
+        assert!(
+            !evaluate(
+                std::slice::from_ref(&gate),
+                &[],
+                &[release("core", Bump::Minor)],
+                199
+            )
+            .passed
+        );
+        assert!(evaluate(&[gate], &[], &[release("core", Bump::Minor)], 200).passed);
+    }
+
+    #[test]
+    fn bump_gates_select_by_glob_and_fail_closed_on_unmatched_patterns() {
+        let release = |package: &str, bump: Bump| PlanRelease {
+            package: package.to_owned(),
+            ecosystem: "cargo".to_owned(),
+            from: "0.1.0".to_owned(),
+            to: "0.2.0".to_owned(),
+            bump,
+            tag: format!("{package}-v0.2.0"),
+            reasons: Vec::new(),
+            changelog: None,
+            publish: None,
+        };
+        let min_gate = PolicyGate {
+            id: "core-minor".to_owned(),
+            kind: GateKind::MinBump {
+                packages: vec!["core*".to_owned()],
+                min: Bump::Minor,
+            },
+        };
+        let names = ["core", "core-utils", "app"];
+        let ok = evaluate(
+            std::slice::from_ref(&min_gate),
+            &names,
+            &[release("core", Bump::Minor), release("app", Bump::Patch)],
+            0,
+        );
+        assert!(ok.passed, "{ok:?}");
+        let blocked = evaluate(
+            std::slice::from_ref(&min_gate),
+            &names,
+            &[release("core-utils", Bump::Patch)],
+            0,
+        );
+        assert!(!blocked.passed);
+        assert_eq!(
+            blocked.gates.first().map(|g| g.subjects.clone()),
+            Some(vec!["core-utils".to_owned()])
+        );
+        assert!(
+            blocked
+                .gates
+                .first()
+                .is_some_and(|g| g.detail.contains("below minor"))
+        );
+        let typo_gate = PolicyGate {
+            id: "typo".to_owned(),
+            kind: GateKind::Hold {
+                packages: vec!["nope-*".to_owned()],
+            },
+        };
+        let typo = evaluate(&[typo_gate], &names, &[], 0);
+        assert!(
+            !typo.passed,
+            "a selector matching no workspace package fails"
+        );
+        assert!(
+            typo.gates
+                .first()
+                .is_some_and(|g| g.detail.contains("matches no workspace package"))
+        );
+    }
+
+    #[test]
+    fn hold_blocks_only_selected_releases_and_max_bump_caps() {
+        let release = |package: &str, bump: Bump| PlanRelease {
+            package: package.to_owned(),
+            ecosystem: "cargo".to_owned(),
+            from: "0.1.0".to_owned(),
+            to: "0.2.0".to_owned(),
+            bump,
+            tag: format!("{package}-v0.2.0"),
+            reasons: Vec::new(),
+            changelog: None,
+            publish: None,
+        };
+        let gates = [
+            PolicyGate {
+                id: "hold-app".to_owned(),
+                kind: GateKind::Hold {
+                    packages: vec!["app".to_owned()],
+                },
+            },
+            PolicyGate {
+                id: "no-major".to_owned(),
+                kind: GateKind::MaxBump {
+                    packages: vec!["*".to_owned()],
+                    max: Bump::Minor,
+                },
+            },
+        ];
+        let names = ["core", "app"];
+        let pass = evaluate(&gates, &names, &[release("core", Bump::Minor)], 0);
+        assert!(pass.passed, "{pass:?}");
+        let fail = evaluate(&gates, &names, &[release("app", Bump::Major)], 0);
+        assert!(!fail.passed);
+        assert_eq!(fail.gates.len(), 2);
+        assert!(fail.gates.iter().all(|gate| !gate.passed));
+        assert_eq!(
+            fail.gates.get(1).map(|g| g.subjects.clone()),
+            Some(vec!["app".to_owned()]),
+            "both gates name the offending package"
+        );
+    }
+
+    #[test]
+    fn an_empty_configuration_is_an_honest_pass() {
+        let report = evaluate(&[], &["core"], &[], 0);
+        assert!(report.passed);
+        assert_eq!(report.gates.len(), 0);
+    }
+}

@@ -57,6 +57,7 @@ link would rot with the page paths).
 | `E-PLAN-CONFLICT` | [E-PLAN-CONFLICT.md](E-PLAN-CONFLICT.md) | planner shared-site conflicting targets |
 | `E-CFG-MAINTENANCE` | [E-CFG-MAINTENANCE.md](E-CFG-MAINTENANCE.md) | config maintenance-branch entry (§10.3, ADR-0027) |
 | `E-CFG-INIT` | [E-CFG-INIT.md](E-CFG-INIT.md) | the `halyard init` zero-config scaffold refusals (§16.1/§16.2, ADR-0029) |
+| `E-CFG-POLICY` | [E-CFG-POLICY.md](E-CFG-POLICY.md) | `[[policy]]` release-gate config validation (M12 step 1, ADR-0068) |
 | `E-LOCK-PARSE` | [E-LOCK-PARSE.md](E-LOCK-PARSE.md) | lockfile patch seam (M3.2, §9.2 · M3.4, §9.3) |
 | `E-LOCK-NATIVE` | [E-LOCK-NATIVE.md](E-LOCK-NATIVE.md) | native lockfile refresh fallback (M3.2, §9.2 rule 4 · M3.4, §9.3) |
 | `E-CACHE-OPEN` | [E-CACHE-OPEN.md](E-CACHE-OPEN.md) | cache open (M2.5) |
@@ -94,6 +95,7 @@ link would rot with the page paths).
 | `E-PUB-AUTH` | [E-PUB-AUTH.md](E-PUB-AUTH.md) | publish token present-but-empty refused before any spawn (M5.3 step 1, ADR-0019); the OIDC context detection + exchange refusals (M5.3 step 3, ADR-0031); the npm provenance runtime refusal (M5.3 step 6, ADR-0033) |
 | `E-CLI-PUBLISH` | [E-CLI-PUBLISH.md](E-CLI-PUBLISH.md) | `publish` live mode contradicts `--offline` (M5.2) |
 | `E-CLI-GRAPH` | [E-CLI-GRAPH.md](E-CLI-GRAPH.md) | CLI `graph --compare` tool-graph read/parse refusal (M10 step 3) |
+| `E-CLI-GATES` | [E-CLI-GATES.md](E-CLI-GATES.md) | CLI `check --gates` empty-policy / clock refusal (M12 step 1, ADR-0068) |
 | `E-ACTION-OUTPUT` | [E-ACTION-OUTPUT.md](E-ACTION-OUTPUT.md) | action-output seam: an output name/value the GITHUB_OUTPUT grammar cannot carry verbatim, or the sink is unwritable (§12 step 1, ADR-0037) |
 | `E-ACTION-SUMMARY` | [E-ACTION-SUMMARY.md](E-ACTION-SUMMARY.md) | action-output seam: the §12 job summary has no GITHUB_STEP_SUMMARY sink or the sink is unwritable (§12 step 1, ADR-0037) |
 | `E-ACTION-PLAN` | [E-ACTION-PLAN.md](E-ACTION-PLAN.md) | action-output seam: the canonical plan file cannot be written (§12 step 1, ADR-0037) |

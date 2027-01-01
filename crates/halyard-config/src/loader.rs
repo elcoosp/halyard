@@ -55,6 +55,7 @@ const ROOT_KEYS: &[&str] = &[
     "package",
     "link",
     "generic",
+    "policy",
 ];
 
 /// Valid keys under a dotted path (`""` = root); `None` for a path that is
@@ -83,6 +84,8 @@ fn section_keys(path: &str) -> Option<&'static [&'static str]> {
         "link.element" => Some(&["from", "to", "mode"]),
         // M8 ADR-0062: the `[[generic]]` array-of-tables elements.
         "generic.element" => Some(&["name", "file", "pattern"]),
+        // M12 step 1, ADR-0068: the `[[policy]]` release-gate elements.
+        "policy.element" => Some(&["id", "kind", "start", "end", "packages", "min", "max"]),
         // `package` / `link` / `generic` are array-of-tables: their
         // elements are validated against the `<path>.element` keys
         // instead.
@@ -152,6 +155,7 @@ fn check_element(
     let known = match parent_path {
         "package" => section_keys("package.element"),
         "generic" => section_keys("generic.element"),
+        "policy" => section_keys("policy.element"),
         _ => section_keys("link.element"),
     };
     let Some(known) = known else {

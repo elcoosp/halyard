@@ -408,9 +408,34 @@ keep the env grammar.
 ## Check the commits (M2, §16.2)
 
 ```bash
+halyard check --gates                   # evaluate the [[policy]] release gates (exit 1 on failure)
 halyard check --commits --format json   # the pending history's own subjects, linted
 halyard check --commits --exit-code     # the release gate (exit 3) when pending
 ```
+
+The release gates (M12 step 1, ADR-0068) are declared in `halyard.toml`
+and evaluated offline against the pending plan and the clock — `freeze`
+windows (`start`/`end` RFC 3339 UTC, half-open `[start, end)`),
+`min-bump`/`max-bump` over `packages` globs, and `hold`:
+
+```toml
+[[policy]]
+id = "code-freeze"
+kind = "freeze"
+start = "2026-12-20T00:00:00Z"
+end = "2027-01-04T00:00:00Z"
+
+[[policy]]
+id = "core-minor"
+kind = "min-bump"
+packages = ["core-*"]
+min = "minor"
+```
+
+Each gate reports a verdict with its subjects in the human,
+`halyard-policy/v1` JSON and GHA formats; a selector matching no
+workspace package fails closed (`E-CFG-POLICY` on a malformed entry,
+`E-CLI-GATES` when no gate is configured).
 
 The merge-commit flow's counterpart to `check --pr-title`: the same
 title machinery over every pending commit subject, per-commit rows in

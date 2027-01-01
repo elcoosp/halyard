@@ -367,6 +367,98 @@
       },
       "type": "object"
     },
+    "PolicyCfg": {
+      "description": "One `[[policy]]` release gate (M12 step 1, ADR-0068): a declarative\ngate over the pending plan, validated into a\n[`halyard_core::policy::PolicyGate`] at resolve time.",
+      "properties": {
+        "end": {
+          "description": "Freeze window end, RFC 3339 UTC (`YYYY-MM-DDTHH:MM:SSZ`).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "id": {
+          "description": "Stable gate id (required, unique across entries).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "kind": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PolicyKindCfg"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Gate kind: `freeze` | `min-bump` | `max-bump` | `hold`."
+        },
+        "max": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BumpLevel"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Maximum bump (`max-bump`)."
+        },
+        "min": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/BumpLevel"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Minimum bump (`min-bump`)."
+        },
+        "packages": {
+          "description": "Package-name globs the gate selects (`min-bump`/`max-bump`/`hold`).",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "start": {
+          "description": "Freeze window start, RFC 3339 UTC (`YYYY-MM-DDTHH:MM:SSZ`).",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "PolicyKindCfg": {
+      "description": "The `[[policy]] kind` values (kebab-case in the config).",
+      "oneOf": [
+        {
+          "const": "freeze",
+          "description": "No release inside the `[start, end)` UTC window.",
+          "type": "string"
+        },
+        {
+          "const": "min-bump",
+          "description": "Selected packages, when releasing, must convey at least `min`.",
+          "type": "string"
+        },
+        {
+          "const": "max-bump",
+          "description": "Selected packages, when releasing, must not exceed `max`.",
+          "type": "string"
+        },
+        {
+          "const": "hold",
+          "description": "Selected packages must not release.",
+          "type": "string"
+        }
+      ]
+    },
     "PreMajorCfg": {
       "description": "Pre-1.0 bump remapping (§10.2): `{ breaking = \"minor\", feat = \"patch\" }`.",
       "properties": {
@@ -600,6 +692,13 @@
       "description": "Per-package overrides, matched by name or path glob (`[[package]]`).",
       "items": {
         "$ref": "#/$defs/PackageOverride"
+      },
+      "type": "array"
+    },
+    "policy": {
+      "description": "Release gates as code (`[[policy]]`, M12 step 1, ADR-0068).",
+      "items": {
+        "$ref": "#/$defs/PolicyCfg"
       },
       "type": "array"
     },

@@ -1205,6 +1205,103 @@ pub fn check_pending_gha(plan: &Plan) -> String {
     out
 }
 
+/// The `check --gates` report as the stable `halyard-policy/v1`
+/// document (M12 step 1, ADR-0068): the clock input the evaluation
+/// used, the aggregate verdict, and one row per gate in configuration
+/// order with its subjects and its deterministic sentence.
+pub fn policy_report_json(report: &halyard_core::policy::PolicyReport) -> serde_json::Value {
+    let gates: Vec<serde_json::Value> = report
+        .gates
+        .iter()
+        .map(|gate| {
+            serde_json::json!({
+                "id": gate.id,
+                "kind": gate.kind,
+                "passed": gate.passed,
+                "subjects": gate.subjects,
+                "detail": gate.detail,
+            })
+        })
+        .collect();
+    serde_json::json!({
+        "schema": "halyard-policy/v1",
+        "now_unix": report.now_unix,
+        "passed": report.passed,
+        "gates": gates,
+    })
+}
+
+/// The `check --gates` report as a human table: one row per gate, the
+/// verdict of each and the aggregate.
+pub fn policy_report_human(report: &halyard_core::policy::PolicyReport) -> String {
+    let mut out = String::new();
+    let _ = writeln!(
+        out,
+        "policy gates at {}:",
+        halyard_core::policy::format_rfc3339_utc(report.now_unix)
+    );
+    for gate in &report.gates {
+        let status = if gate.passed { "pass" } else { "FAIL" };
+        let _ = writeln!(
+            out,
+            "  {status} {kind} `{id}`: {detail}",
+            kind = gate.kind,
+            id = gate.id,
+            detail = gate.detail
+        );
+        for subject in &gate.subjects {
+            let _ = writeln!(out, "      {subject}");
+        }
+    }
+    let failed = report.gates.iter().filter(|gate| !gate.passed).count();
+    let _ = writeln!(
+        out,
+        "policy: {} gate(s), {failed} failed",
+        report.gates.len()
+    );
+    out
+}
+
+/// The `check --gates` report as a GHA job summary plus an `::error`
+/// annotation per failed gate (the job's failure stays the exit code).
+pub fn policy_report_gha(report: &halyard_core::policy::PolicyReport) -> String {
+    let mut out = String::from("## halyard check (policy gates)\n\n");
+    let _ = writeln!(
+        out,
+        "- evaluated at {}",
+        halyard_core::policy::format_rfc3339_utc(report.now_unix)
+    );
+    for gate in &report.gates {
+        let status = if gate.passed { "pass" } else { "FAIL" };
+        let _ = writeln!(
+            out,
+            "- {status} {kind} `{id}`: {detail}",
+            kind = gate.kind,
+            id = gate.id,
+            detail = gate.detail
+        );
+        for subject in &gate.subjects {
+            let _ = writeln!(out, "  - {subject}");
+        }
+    }
+    let failed = report.gates.iter().filter(|gate| !gate.passed).count();
+    let _ = writeln!(
+        out,
+        "- policy: {} gate(s), {failed} failed",
+        report.gates.len()
+    );
+    for gate in report.gates.iter().filter(|gate| !gate.passed) {
+        let _ = writeln!(
+            out,
+            "\n::error title=policy gate {}::{kind} gate failed: {detail}",
+            gate.id,
+            kind = gate.kind,
+            detail = gate.detail
+        );
+    }
+    out
+}
+
 /// One machine effect as a stable JSON row (the `pr --dry` document).
 pub fn pr_effect_json(effect: &MachineEffect) -> serde_json::Value {
     match effect {

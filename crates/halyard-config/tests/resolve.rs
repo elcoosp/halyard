@@ -925,3 +925,326 @@ pattern = '(?<version>\d+\.\d+\.\d+)'
         "the did-you-mean suggestion names the valid key: {error}"
     );
 }
+
+// ---------------------------------------------------------------------------
+// M12 step 1 (ADR-0068): the `[[policy]]` release-gate surface —
+// validation grammar (unique id, a kind, the kind's own fields, RFC
+// 3339 UTC freeze bounds) and the resolved gates in configuration
+// order.
+// ---------------------------------------------------------------------------
+
+/// A one-gate config, parsed through the loader.
+fn policy_config(body: &str) -> Result<HalyardConfig, Box<dyn Error>> {
+    Ok(halyard_config::load_from_str(body)?)
+}
+
+#[test]
+fn policy_gates_resolve_in_configuration_order() -> Result<(), Box<dyn Error>> {
+    let src = r#"
+[[policy]]
+id = "code-freeze"
+kind = "freeze"
+start = "2026-12-20T00:00:00Z"
+end = "2027-01-04T00:00:00Z"
+
+[[policy]]
+id = "core-minor"
+kind = "min-bump"
+packages = ["core-*"]
+min = "minor"
+
+[[policy]]
+id = "sdk-ceiling"
+kind = "max-bump"
+packages = ["sdk"]
+max = "patch"
+
+[[policy]]
+id = "pinned"
+kind = "hold"
+packages = ["pinned-*"]
+"#;
+    let resolved = resolve(&[Layer::Defaults, Layer::File(policy_config(src)?)])?;
+    let ids: Vec<&str> = resolved
+        .policy_gates
+        .iter()
+        .map(|g| g.id.as_str())
+        .collect();
+    assert_eq!(
+        ids,
+        vec!["code-freeze", "core-minor", "sdk-ceiling", "pinned"]
+    );
+    assert!(matches!(
+        resolved.policy_gates.first().map(|g| &g.kind),
+        Some(halyard_core::policy::GateKind::Freeze { .. })
+    ));
+    assert_eq!(
+        resolved.policy_gates.first().and_then(|g| match &g.kind {
+            halyard_core::policy::GateKind::Freeze { start, end } => Some((*start, *end)),
+            _ => None,
+        }),
+        Some((1_797_724_800, 1_799_020_800)),
+        "the RFC 3339 bounds land as Unix seconds"
+    );
+    assert!(matches!(
+        resolved.policy_gates.get(1).map(|g| &g.kind),
+        Some(halyard_core::policy::GateKind::MinBump { min, .. })
+            if *min == halyard_core::plan::Bump::Minor
+    ));
+    assert!(matches!(
+        resolved.policy_gates.get(2).map(|g| &g.kind),
+        Some(halyard_core::policy::GateKind::MaxBump { max, .. })
+            if *max == halyard_core::plan::Bump::Patch
+    ));
+    assert!(matches!(
+        resolved.policy_gates.get(3).map(|g| &g.kind),
+        Some(halyard_core::policy::GateKind::Hold { .. })
+    ));
+    Ok(())
+}
+
+#[test]
+fn policy_gate_without_an_id_refuses() {
+    let src = r#"
+[[policy]]
+kind = "hold"
+packages = ["a"]
+"#;
+    let error = resolve(&[
+        Layer::Defaults,
+        Layer::File(policy_config(src).expect("parses")),
+    ])
+    .expect_err("an id-less gate refuses");
+    assert_eq!(error.code(), "E-CFG-POLICY");
+    assert!(
+        error.to_string().contains("`id` is required"),
+        "the reason names the missing field: {error}"
+    );
+}
+
+#[test]
+fn policy_gates_with_a_duplicate_id_refuse() {
+    let src = r#"
+[[policy]]
+id = "same"
+kind = "hold"
+packages = ["a"]
+
+[[policy]]
+id = "same"
+kind = "hold"
+packages = ["b"]
+"#;
+    let error = resolve(&[
+        Layer::Defaults,
+        Layer::File(policy_config(src).expect("parses")),
+    ])
+    .expect_err("a duplicate id refuses");
+    assert_eq!(error.code(), "E-CFG-POLICY");
+    assert!(
+        error.to_string().contains("duplicate `id`"),
+        "the reason names the duplicate: {error}"
+    );
+}
+
+#[test]
+fn policy_gate_without_a_kind_refuses() {
+    let src = r#"
+[[policy]]
+id = "no-kind"
+packages = ["a"]
+"#;
+    let error = resolve(&[
+        Layer::Defaults,
+        Layer::File(policy_config(src).expect("parses")),
+    ])
+    .expect_err("a kind-less gate refuses");
+    assert_eq!(error.code(), "E-CFG-POLICY");
+    assert!(
+        error.to_string().contains("`kind` is required"),
+        "the reason names the missing field: {error}"
+    );
+}
+
+#[test]
+fn a_freeze_gate_with_a_malformed_timestamp_refuses() {
+    let src = r#"
+[[policy]]
+id = "freeze"
+kind = "freeze"
+start = "2026-12-20 00:00:00"
+end = "2027-01-04T00:00:00Z"
+"#;
+    let error = resolve(&[
+        Layer::Defaults,
+        Layer::File(policy_config(src).expect("parses")),
+    ])
+    .expect_err("a non-RFC-3339 bound refuses");
+    assert_eq!(error.code(), "E-CFG-POLICY");
+    assert!(
+        error.to_string().contains("YYYY-MM-DDTHH:MM:SSZ"),
+        "the reason names the documented spelling: {error}"
+    );
+}
+
+#[test]
+fn a_freeze_gate_with_an_inverted_window_refuses() {
+    let src = r#"
+[[policy]]
+id = "freeze"
+kind = "freeze"
+start = "2027-01-04T00:00:00Z"
+end = "2027-01-04T00:00:00Z"
+"#;
+    let error = resolve(&[
+        Layer::Defaults,
+        Layer::File(policy_config(src).expect("parses")),
+    ])
+    .expect_err("an empty window refuses");
+    assert_eq!(error.code(), "E-CFG-POLICY");
+    assert!(
+        error.to_string().contains("`start` must be before `end`"),
+        "the reason names the ordering rule: {error}"
+    );
+}
+
+#[test]
+fn a_freeze_gate_with_packages_refuses() {
+    let src = r#"
+[[policy]]
+id = "freeze"
+kind = "freeze"
+start = "2026-12-20T00:00:00Z"
+end = "2027-01-04T00:00:00Z"
+packages = ["core-*"]
+"#;
+    let error = resolve(&[
+        Layer::Defaults,
+        Layer::File(policy_config(src).expect("parses")),
+    ])
+    .expect_err("a freeze gate with a selector refuses");
+    assert_eq!(error.code(), "E-CFG-POLICY");
+    assert!(
+        error.to_string().contains("takes only `start`/`end`"),
+        "the reason names the kind's fields: {error}"
+    );
+}
+
+#[test]
+fn a_min_bump_gate_without_min_refuses() {
+    let src = r#"
+[[policy]]
+id = "core-minor"
+kind = "min-bump"
+packages = ["core-*"]
+"#;
+    let error = resolve(&[
+        Layer::Defaults,
+        Layer::File(policy_config(src).expect("parses")),
+    ])
+    .expect_err("a min-bump gate without min refuses");
+    assert_eq!(error.code(), "E-CFG-POLICY");
+    assert!(
+        error.to_string().contains("`min` is required"),
+        "the reason names the missing field: {error}"
+    );
+}
+
+#[test]
+fn a_min_bump_gate_without_packages_refuses() {
+    let src = r#"
+[[policy]]
+id = "core-minor"
+kind = "min-bump"
+min = "minor"
+"#;
+    let error = resolve(&[
+        Layer::Defaults,
+        Layer::File(policy_config(src).expect("parses")),
+    ])
+    .expect_err("a min-bump gate without a selector refuses");
+    assert_eq!(error.code(), "E-CFG-POLICY");
+    assert!(
+        error
+            .to_string()
+            .contains("`packages` must name at least one glob"),
+        "the reason names the missing selector: {error}"
+    );
+}
+
+#[test]
+fn a_max_bump_gate_with_min_refuses() {
+    let src = r#"
+[[policy]]
+id = "sdk-ceiling"
+kind = "max-bump"
+packages = ["sdk"]
+min = "patch"
+max = "minor"
+"#;
+    let error = resolve(&[
+        Layer::Defaults,
+        Layer::File(policy_config(src).expect("parses")),
+    ])
+    .expect_err("a max-bump gate with min refuses");
+    assert_eq!(error.code(), "E-CFG-POLICY");
+    assert!(
+        error
+            .to_string()
+            .contains("takes only `packages` and `max`"),
+        "the reason names the kind's fields: {error}"
+    );
+}
+
+#[test]
+fn a_hold_gate_with_max_refuses() {
+    let src = r#"
+[[policy]]
+id = "pinned"
+kind = "hold"
+packages = ["pinned-*"]
+max = "patch"
+"#;
+    let error = resolve(&[
+        Layer::Defaults,
+        Layer::File(policy_config(src).expect("parses")),
+    ])
+    .expect_err("a hold gate with max refuses");
+    assert_eq!(error.code(), "E-CFG-POLICY");
+    assert!(
+        error.to_string().contains("takes only `packages`"),
+        "the reason names the kind's fields: {error}"
+    );
+}
+
+#[test]
+fn policy_gates_concatenate_across_layers() -> Result<(), Box<dyn Error>> {
+    let low = policy_config(
+        r#"
+[[policy]]
+id = "low-hold"
+kind = "hold"
+packages = ["a"]
+"#,
+    )?;
+    let high = policy_config(
+        r#"
+[[policy]]
+id = "high-hold"
+kind = "hold"
+packages = ["b"]
+"#,
+    )?;
+    let resolved = resolve(&[Layer::Defaults, Layer::File(low), Layer::File(high)])?;
+    let ids: Vec<&str> = resolved
+        .policy_gates
+        .iter()
+        .map(|g| g.id.as_str())
+        .collect();
+    assert_eq!(
+        ids,
+        vec!["low-hold", "high-hold"],
+        "the gates concatenate in layer order"
+    );
+    Ok(())
+}
