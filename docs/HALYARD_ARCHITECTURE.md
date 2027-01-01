@@ -1614,8 +1614,13 @@ under the plan contract's `docker.io` registry name, and rows whose
 identity is a valid Docker repository name and whose version is a valid
 Docker tag flip to `publishable = true`. A bare unquoted label value
 running to the end of the line parses (the span closes one byte past the
-last value byte). The Docker corpus replay is recorded in
-`docs/replay-docker.md`.
+last value byte). The Docker grammar models `ARG` scope
+and the stage-reachability rule: an exact `$NAME` / `${NAME}` label
+value resolves through the same stage's `ARG` default (a value-less
+redeclaration inherits the global default) with the `ARG` default as
+the edit site, and a label carried by a stage the final `FROM` chain
+does not reach warns `unreachable-stage-label` and is ignored. The
+Docker corpus replay is recorded in `docs/replay-docker.md`.
 )*
 
 ### YEAR 3 — Moat & platform

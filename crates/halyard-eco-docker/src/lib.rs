@@ -190,6 +190,24 @@ fn version_value(labels: &[grammar::LabelPair]) -> Option<&grammar::LabelPair> {
     labels.iter().rev().find(|pair| pair.key == VERSION_LABEL)
 }
 
+/// The stage-reachability rule: a label carried by a stage the final
+/// image is not based on never lands in the built image — the adapter
+/// warns and drops it from the version search.
+fn warn_unreachable(file: &grammar::Dockerfile, name: &str, warnings: &mut Vec<DiscoveryWarning>) {
+    for pair in &file.unreachable_labels {
+        warnings.push(DiscoveryWarning {
+            code: "unreachable-stage-label",
+            subject: name.to_owned(),
+            message: format!(
+                "the label {}={:?} rides a build stage the final image is not based on \
+                 (labels from intermediate stages are only present in the final image if \
+                 the final stage is directly or indirectly based on them) — ignored",
+                pair.key, pair.value
+            ),
+        });
+    }
+}
+
 /// Builds one raw package row from a parsed Dockerfile (§6.1 merge
 /// row).
 fn row(manifest_path: &str, file: &grammar::Dockerfile) -> Result<RawPackage, DiscoverError> {
@@ -249,6 +267,7 @@ fn row(manifest_path: &str, file: &grammar::Dockerfile) -> Result<RawPackage, Di
             });
         }
     }
+    warn_unreachable(file, &name, &mut warnings);
     let last = version_value(&file.labels);
     let (version, site) = if let Some(pair) = last
         && let Ok(value) = Version::parse(&pair.value)
@@ -257,7 +276,7 @@ fn row(manifest_path: &str, file: &grammar::Dockerfile) -> Result<RawPackage, Di
             Some(value),
             Some(ManifestSite {
                 file: manifest.clone(),
-                spans: vec![pair.span],
+                spans: vec![pair.arg_site.unwrap_or(pair.span)],
             }),
         )
     } else if let Some(pair) = last {

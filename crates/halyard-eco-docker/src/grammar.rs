@@ -65,24 +65,57 @@ pub struct LabelPair {
     /// The label key (`org.opencontainers.image.version`).
     pub key: String,
     /// The value's text (the inner bytes of a quoted value, the bare
-    /// token otherwise).
+    /// token otherwise), resolved through a same-stage `ARG` default
+    /// when the value is an exact `$NAME` / `${NAME}` reference.
     pub value: String,
     /// Absolute span of the value's inner bytes.
     pub span: Span,
+    /// When the value is an exact `$NAME` / `${NAME}` reference resolved
+    /// to a same-stage `ARG` default, the default's value span — the
+    /// truthful edit site (rewriting the `ARG` default keeps the
+    /// reference intact).
+    pub arg_site: Option<Span>,
 }
 
 /// One parsed `Dockerfile` (the planning-relevant subset).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Dockerfile {
-    /// Every `LABEL` pair in document order across all `LABEL`
-    /// instructions (the Dockerfile reference's documented multi-pair
-    /// form included). Empty for a Dockerfile without metadata rows.
+    /// Every `LABEL` pair in the final image, in document order across
+    /// all `LABEL` instructions (the Dockerfile reference's documented
+    /// multi-pair form included, and the stage-reachability rule:
+    /// *"labels from intermediate stages are only present in the final
+    /// image if the final stage is directly or indirectly based on
+    /// them"*). Empty for a Dockerfile without metadata rows.
     pub labels: Vec<LabelPair>,
+    /// Labels carried by stages that do not reach the final image (the
+    /// stage-reachability rule drops them; the adapter warns).
+    pub unreachable_labels: Vec<LabelPair>,
     /// The number of `FROM` instructions (multi-stage builds included —
     /// the reference's *"FROM can appear multiple times within a single
     /// Dockerfile"*). Consumed unmodeled: a `FROM` row's tag is the
     /// base image's version, never this package's.
     pub from_rows: usize,
+}
+
+/// One build stage: its `FROM` base (an image or a prior stage name)
+/// and its optional `AS` name.
+#[derive(Clone, Debug, Default)]
+struct Stage {
+    base: String,
+    name: Option<String>,
+}
+
+/// The parser's running state: stages, the current stage's `ARG`
+/// defaults (name → optional default value with its span), the globally
+/// scoped `ARG` defaults, and every label with its stage index.
+#[derive(Clone, Debug, Default)]
+struct ParseState {
+    stages: Vec<Stage>,
+    current: Option<usize>,
+    globals: Vec<(String, Option<LabelValue>)>,
+    stage_args: Vec<Vec<(String, Option<LabelValue>)>>,
+    labels: Vec<(Option<usize>, LabelPair)>,
+    from_rows: usize,
 }
 
 /// One byte of the flattened logical line: its original-file offset and
@@ -99,7 +132,7 @@ const NO_ORIGIN: usize = usize::MAX;
 /// format rules, `LABEL` pairs are captured with their value spans,
 /// `FROM` rows are counted and otherwise consumed.
 pub fn parse_dockerfile(text: &str) -> Result<Dockerfile, DockerfileError> {
-    let mut out = Dockerfile::default();
+    let mut parser = ParseState::default();
     let bytes = text.as_bytes();
     let mut at = 0usize;
     let mut next_line_no = 1usize;
@@ -171,9 +204,41 @@ pub fn parse_dockerfile(text: &str) -> Result<Dockerfile, DockerfileError> {
             segment = next_segment.trim_start();
             segment_start = continuation_start + leading;
         }
-        parse_instruction(&flat, line_no, &mut out)?;
+        parse_instruction(&flat, line_no, &mut parser)?;
     }
-    Ok(out)
+    Ok(finish(parser))
+}
+
+/// Assembles the parsed [`Dockerfile`]: reachability filters the labels
+/// into the final image's set and the dropped set.
+fn finish(parser: ParseState) -> Dockerfile {
+    let mut out = Dockerfile {
+        labels: Vec::new(),
+        unreachable_labels: Vec::new(),
+        from_rows: parser.from_rows,
+    };
+    // The stage-reachability rule: the final stage plus every stage it
+    // is directly or indirectly based on (`FROM <stage>`) carries its
+    // labels into the final image; any other stage's labels are
+    // dropped and surfaced for the adapter's warning.
+    let count = parser.stages.len();
+    let mut reachable = vec![false; count];
+    if count > 0 {
+        for index in stage_chain(&parser, count - 1) {
+            if let Some(slot) = reachable.get_mut(index) {
+                *slot = true;
+            }
+        }
+    }
+    for (stage, pair) in parser.labels {
+        match stage {
+            Some(index) if !reachable.get(index).copied().unwrap_or(true) => {
+                out.unreachable_labels.push(pair);
+            }
+            _ => out.labels.push(pair),
+        }
+    }
+    out
 }
 
 /// The byte offset of `needle` inside `whole` (both borrowed from the
@@ -184,11 +249,11 @@ fn offset_in(whole: &str, needle: &str) -> usize {
 
 /// Parses one logical instruction line (the flattened byte vector): the
 /// instruction word (not case-sensitive — the documented format), then
-/// the `LABEL` pair list when the row is a LABEL.
+/// the `FROM`, `ARG` and `LABEL` rows the planning subset models.
 fn parse_instruction(
     flat: &[FlatByte],
     line: usize,
-    out: &mut Dockerfile,
+    parser: &mut ParseState,
 ) -> Result<(), DockerfileError> {
     let word_end = flat
         .iter()
@@ -201,27 +266,55 @@ fn parse_instruction(
         .map(|&(_, byte)| byte)
         .collect();
     let instruction = String::from_utf8_lossy(&word).to_string();
-    if !instruction.eq_ignore_ascii_case("LABEL") {
-        // A `FROM` row counts (multi-stage builds included); every
-        // other instruction is consumed unmodeled.
-        if instruction.eq_ignore_ascii_case("FROM") {
-            out.from_rows += 1;
-        }
-        return Ok(());
-    }
     let mut cursor = word_end;
     skip_whitespace(flat, &mut cursor);
-    while cursor < flat.len() {
-        let key = parse_token(flat, &mut cursor, line)?;
+    if instruction.eq_ignore_ascii_case("FROM") {
+        parser.from_rows += 1;
+        let tokens = line_tokens(flat, &mut cursor);
+        let mut iter = tokens.iter().skip_while(|token| token.starts_with("--"));
+        let base = iter.next().cloned().unwrap_or_default();
+        let mut name = None;
+        if let Some(token) = iter.next()
+            && token.eq_ignore_ascii_case("AS")
+        {
+            name = iter.next().cloned();
+        }
+        parser.stages.push(Stage { base, name });
+        parser.stage_args.push(Vec::new());
+        parser.current = Some(parser.stages.len().saturating_sub(1));
+        return Ok(());
+    }
+    if instruction.eq_ignore_ascii_case("ARG") {
+        parse_arg_row(flat, &mut cursor, line, parser)?;
+        return Ok(());
+    }
+    if !instruction.eq_ignore_ascii_case("LABEL") {
+        // Every other instruction is consumed unmodeled.
+        return Ok(());
+    }
+    parse_label_row(flat, &mut cursor, line, parser)
+}
+
+/// Parses one `LABEL` row (`LABEL <key>=<value> …`): every pair carries
+/// its value span, resolved through a same-stage `ARG` default when the
+/// value is an exact `$NAME` / `${NAME}` reference.
+fn parse_label_row(
+    flat: &[FlatByte],
+    cursor: &mut usize,
+    line: usize,
+    state: &mut ParseState,
+) -> Result<(), DockerfileError> {
+    while *cursor < flat.len() {
+        let key = parse_token(flat, cursor, line)?;
         if key.is_empty() {
             return Err(DockerfileError {
                 line,
                 message: "the LABEL pair carries no key".to_owned(),
             });
         }
-        skip_whitespace(flat, &mut cursor);
-        match flat.get(cursor).map(|&(_, byte)| byte) {
-            Some(b'=') => cursor += 1,
+        skip_whitespace(flat, cursor);
+        match flat.get(*cursor).map(|&(_, byte)| byte) {
+            Some(b'=') => *cursor += 1,
             _ => {
                 return Err(DockerfileError {
                     line,
@@ -229,16 +322,191 @@ fn parse_instruction(
                 });
             }
         }
-        skip_whitespace(flat, &mut cursor);
-        let value = parse_value(flat, &mut cursor, line)?;
-        out.labels.push(LabelPair {
-            key,
-            value: value.text,
-            span: value.span,
-        });
-        skip_whitespace(flat, &mut cursor);
+        skip_whitespace(flat, cursor);
+        let value = parse_value(flat, cursor, line)?;
+        let mut resolved = value.clone();
+        let mut arg_site = None;
+        if let Some(name) = exact_variable_ref(&value.text)
+            && let Some(Some(default)) = lookup_arg(state, &name)
+            && !default.text.contains('$')
+        {
+            resolved = default.clone();
+            arg_site = Some(default.span);
+        }
+        state.labels.push((
+            state.current,
+            LabelPair {
+                key,
+                value: resolved.text,
+                span: value.span,
+                arg_site,
+            },
+        ));
+        skip_whitespace(flat, cursor);
     }
     Ok(())
+}
+
+/// Reads the whitespace-separated tokens of one line from `*cursor`
+/// (whitespace-delimited, so a `--platform=linux/amd64` flag stays one
+/// token instead of splitting at `=`).
+fn line_tokens(flat: &[FlatByte], cursor: &mut usize) -> Vec<String> {
+    let mut tokens = Vec::new();
+    while *cursor < flat.len() {
+        let start = *cursor;
+        while flat
+            .get(*cursor)
+            .is_some_and(|&(_, byte)| !byte.is_ascii_whitespace())
+        {
+            *cursor += 1;
+        }
+        tokens.push(flat_text(flat, start, *cursor));
+        skip_whitespace(flat, cursor);
+    }
+    tokens
+}
+
+/// Parses one `ARG` row (`ARG <name>[=<default value>] …`): a value-less
+/// redeclaration inside a stage inherits the globally declared default
+/// (the reference's *"To use the default value of an `ARG` declared
+/// before the first `FROM` use an `ARG` instruction without a value
+/// inside of a build stage"*).
+fn parse_arg_row(
+    flat: &[FlatByte],
+    cursor: &mut usize,
+    line: usize,
+    state: &mut ParseState,
+) -> Result<(), DockerfileError> {
+    while *cursor < flat.len() {
+        let name = parse_token(flat, cursor, line)?;
+        if name.is_empty() {
+            return Err(DockerfileError {
+                line,
+                message: "the ARG row carries no name".to_owned(),
+            });
+        }
+        skip_whitespace(flat, cursor);
+        let value = if flat.get(*cursor).map(|&(_, byte)| byte) == Some(b'=') {
+            *cursor += 1;
+            skip_whitespace(flat, cursor);
+            // An ARG default the span scanner cannot represent (an
+            // empty default, a value spanning a continuation) is
+            // consumed as "no default" rather than failing the whole
+            // manifest — the label stays unresolved and non-canonical.
+            if let Ok(value) = parse_value(flat, cursor, line) {
+                Some(value)
+            } else {
+                *cursor = flat.len();
+                None
+            }
+        } else {
+            None
+        };
+        match state.current {
+            Some(index) => {
+                let value = value.or_else(|| inherited_default(state, &name));
+                if let Some(slot) = state.stage_args.get_mut(index) {
+                    slot.push((name, value));
+                }
+            }
+            None => state.globals.push((name, value)),
+        }
+        skip_whitespace(flat, cursor);
+    }
+    Ok(())
+}
+
+/// The name of an exact `$NAME` / `${NAME}` variable reference (the
+/// documented *"notated in the Dockerfile either with `$variable_name`
+/// or `${variable_name}`"* form), `None` for anything else.
+fn exact_variable_ref(value: &str) -> Option<String> {
+    let name = value
+        .strip_prefix("${")
+        .and_then(|rest| rest.strip_suffix('}'))
+        .or_else(|| value.strip_prefix('$'))?;
+    let valid = !name.is_empty()
+        && name
+            .chars()
+            .next()
+            .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+        && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+    valid.then(|| name.to_owned())
+}
+
+/// The default a value-less `ARG` redeclaration inherits: the nearest
+/// literal default in the current stage's chain, then the global
+/// `ARG` defaults.
+fn inherited_default(state: &ParseState, name: &str) -> Option<LabelValue> {
+    if let Some(current) = state.current {
+        for index in stage_chain(state, current) {
+            let scope: &[(String, Option<LabelValue>)] =
+                state.stage_args.get(index).map_or(&[], Vec::as_slice);
+            if let Some(found) = scope
+                .iter()
+                .rev()
+                .find(|(key, value)| key == name && value.is_some())
+                .and_then(|(_, value)| value.clone())
+            {
+                return Some(found);
+            }
+        }
+    }
+    state
+        .globals
+        .iter()
+        .rev()
+        .find(|(key, _)| key == name)
+        .and_then(|(_, value)| value.clone())
+}
+
+/// Looks `name` up in the current stage's `ARG` scope: the stage's own
+/// declarations (last wins), then the stages it is based on along the
+/// `FROM <stage>` chain (the reference's *"An `ARG` variable declared
+/// within a build stage is automatically inherited by other stages
+/// based on that stage"*). An unrelated stage's args are out of scope.
+fn lookup_arg<'a>(state: &'a ParseState, name: &str) -> Option<&'a Option<LabelValue>> {
+    let Some(current) = state.current else {
+        return state
+            .globals
+            .iter()
+            .rev()
+            .find(|(key, _)| key == name)
+            .map(|(_, value)| value);
+    };
+    for index in stage_chain(state, current) {
+        let scope: &[(String, Option<LabelValue>)] =
+            state.stage_args.get(index).map_or(&[], Vec::as_slice);
+        if let Some(found) = scope.iter().rev().find(|(key, _)| key == name) {
+            return Some(&found.1);
+        }
+    }
+    None
+}
+
+/// The stage chain a stage belongs to: the stage itself, then the stage
+/// its `FROM` names, and so on (stage names match ASCII
+/// case-insensitively). Bounded by the stage count, so a malformed
+/// cycle cannot loop forever.
+fn stage_chain(state: &ParseState, origin: usize) -> Vec<usize> {
+    let mut chain = Vec::new();
+    let mut current = Some(origin);
+    while let Some(index) = current {
+        if chain.contains(&index) || chain.len() > state.stages.len() {
+            break;
+        }
+        chain.push(index);
+        let base = state.stages.get(index).map(|stage| stage.base.as_str());
+        current = base.and_then(|base| {
+            (0..index).rev().find(|&prior| {
+                state
+                    .stages
+                    .get(prior)
+                    .and_then(|stage| stage.name.as_deref())
+                    .is_some_and(|name| name.eq_ignore_ascii_case(base))
+            })
+        });
+    }
+    chain
 }
 
 /// Advances `*cursor` past ASCII whitespace.
@@ -252,6 +520,7 @@ fn skip_whitespace(flat: &[FlatByte], cursor: &mut usize) {
 }
 
 /// The value shape: the inner text plus the absolute span.
+#[derive(Clone, Debug)]
 struct LabelValue {
     text: String,
     span: Span,

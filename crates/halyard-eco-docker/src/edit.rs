@@ -117,7 +117,9 @@ pub fn edit_versions(
                 .labels
                 .iter()
                 .rev()
-                .find(|pair| pair.key == VERSION_LABEL && pair.span == span)
+                .find(|pair| {
+                    pair.key == VERSION_LABEL && pair.arg_site.unwrap_or(pair.span) == span
+                })
                 .is_some_and(|pair| pair.value == patch.text)
         });
         if !carries {
@@ -140,15 +142,17 @@ pub fn edit_versions(
     })
 }
 
-/// The LAST version label's value span (Docker's documented override
-/// rule); `None` when the manifest carries no version label.
+/// The LAST version label's edit slot (Docker's documented override
+/// rule): the label value's own span, or an `ARG`-resolved value's
+/// default span (the truthful edit site); `None` when the manifest
+/// carries no version label.
 fn version_slot(parsed: &grammar::Dockerfile) -> Option<halyard_core::package::Span> {
     parsed
         .labels
         .iter()
         .rev()
         .find(|pair| pair.key == VERSION_LABEL)
-        .map(|pair| pair.span)
+        .map(|pair| pair.arg_site.unwrap_or(pair.span))
 }
 
 /// The LAST version label's current value (the verify message's

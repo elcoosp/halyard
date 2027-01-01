@@ -236,3 +236,25 @@ fn a_length_changing_swap_relocates_the_verify() {
         DOCKERFILE.len() + "1.5.0-rc.1+build.7".len() - "1.4.2".len()
     );
 }
+
+/// An `ARG`-resolved version label edits the `ARG` default: the label
+/// keeps its `$VERSION` reference and the re-scan resolves the bumped
+/// default to the target.
+#[test]
+fn an_arg_resolved_label_edits_the_arg_default() {
+    const ARG_DOCKERFILE: &str = concat!(
+        "FROM alpine:3.20\n",
+        "ARG VERSION=\"1.2.3\"\n",
+        "LABEL org.opencontainers.image.version=$VERSION\n",
+    );
+    let file = RelPath::new("Dockerfile").expect("fixture path");
+    let adapter = DockerAdapter::new();
+    let patches = [patch(ARG_DOCKERFILE, "1.2.3", "1.3.0")];
+    let out = adapter
+        .edit_versions(&file, ARG_DOCKERFILE.as_bytes(), &patches)
+        .expect("applies");
+    assert_eq!((out.applied, out.skipped), (1, 0));
+    let content = String::from_utf8(out.content).expect("valid UTF-8");
+    assert!(content.contains("ARG VERSION=\"1.3.0\""));
+    assert!(content.contains("org.opencontainers.image.version=$VERSION"));
+}

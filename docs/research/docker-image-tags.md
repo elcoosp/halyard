@@ -227,4 +227,54 @@ D5 narrowed: rows whose identity names a valid Docker repository and
 whose canonical version is a valid Docker tag flip to `publishable =
 true`; an invalid image name (for example an uppercase OCI title) stays
 unpublishable — the probe never sends an invalid name. Stage
-reachability and the ARG-interpolated label grammar remain open (D6).
+reachability and the ARG-interpolated label grammar were the open D6
+items at the time of this note (closed in the 2027-01-01 update below).
+
+## Update 2027-01-01 — ARG-resolved labels and stage reachability (D6 narrowed)
+
+Two D6 open items close against the Dockerfile reference's ARG section
+and variable-substitution rule (VERIFIED at session time):
+
+> `ARG <name>[=<default value>] [<name>[=<default value>]...]`
+>
+> The `ARG` instruction defines a variable that users can pass at
+> build-time to the builder with the `docker build` command using the
+> `--build-arg <varname>=<value>` flag. This variable can be used in
+> subsequent instructions such as `FROM`, `ENV`, `WORKDIR`, and others
+> using the `${VAR}` or `$VAR` template syntax.
+>
+> If an `ARG` instruction has a default value and if there is no value
+> passed at build-time, the builder uses the default.
+>
+> An `ARG` variable declared within a build stage is automatically
+> inherited by other stages based on that stage. Unrelated build stages
+> do not have access to the variable.
+>
+> An `ARG` declared before a `FROM` is outside of a build stage, so it
+> can't be used in any instruction after a `FROM`. To use the default
+> value of an `ARG` declared before the first `FROM` use an `ARG`
+> instruction without a value inside of a build stage.
+
+The grammar now models `ARG` rows and stage scope: a label value that
+is an exact `$NAME` / `${NAME}` reference resolves to the same stage's
+`ARG` default when that default is a literal (a value-less redeclaration
+inherits the global default, and a stage inherits its base stage's
+args along the `FROM <stage>` chain — stage names match ASCII
+case-insensitively); the resolved value is the version and the `ARG`
+default's span is the edit site (rewriting the default keeps the
+reference intact). A reference with no literal default — an unrelated
+stage's `ARG`, or a `--build-arg`-only value — stays unresolved and
+non-canonical. An `ARG` default the span scanner cannot represent (an
+empty default, a continuation-spanning value) is consumed as no default
+rather than failing the manifest.
+
+The MULTI-STAGE build section states the reachability rule:
+
+> In a multi-stage build, labels from intermediate stages are only
+> present in the final image if the final stage is directly or
+> indirectly based on them.
+
+The parser now tracks each `FROM [--flags] <image> [AS <name>]` stage:
+only labels in the final stage and in the `FROM <stage>` chain it is
+based on are candidates for the version site; a label carried by an
+unrelated stage is dropped with a `unreachable-stage-label` warning.

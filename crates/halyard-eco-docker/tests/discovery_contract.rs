@@ -411,3 +411,179 @@ fn a_bare_value_running_to_the_line_end_parses() -> Result<(), DiscoverError> {
     );
     Ok(())
 }
+
+/// A same-stage `ARG` default resolves an exact `$VAR` / `${VAR}` label
+/// value: the version is the default's value and the edit site is the
+/// default's own span (rewriting it keeps the reference intact).
+#[test]
+fn a_same_stage_arg_default_resolves_the_version_label() -> Result<(), DiscoverError> {
+    let body =
+        "FROM alpine:3.20\nARG VERSION=1.2.3\nLABEL org.opencontainers.image.version=$VERSION\n";
+    let ctx = ctx_with(&[("Dockerfile", body)]);
+    let rows = DockerAdapter::new().discover(&ctx)?;
+    let row = rows.first().expect("one row");
+    assert_eq!(
+        row.version.as_ref().expect("canonical version").to_string(),
+        "1.2.3"
+    );
+    let site = row
+        .version_site
+        .as_ref()
+        .expect("the arg default is a site");
+    let span = site.spans.first().copied().expect("one span");
+    assert_eq!(&body[span.start as usize..span.end as usize], "1.2.3");
+    assert_eq!(
+        site.file.as_str(),
+        "Dockerfile",
+        "the edit site is the Dockerfile"
+    );
+    Ok(())
+}
+
+/// The `${VAR}` spelling resolves the same way, and an `ARG` without a
+/// default (or one declared in another stage) leaves the value
+/// unresolved and non-canonical.
+#[test]
+fn an_unresolved_arg_reference_stays_non_canonical() -> Result<(), DiscoverError> {
+    let body = "FROM alpine AS build\nARG VERSION=1.2.3\nFROM alpine\n\
+                LABEL org.opencontainers.image.version=${VERSION}\n";
+    let ctx = ctx_with(&[("Dockerfile", body)]);
+    let rows = DockerAdapter::new().discover(&ctx)?;
+    let row = rows.first().expect("one row");
+    assert!(
+        row.version.is_none(),
+        "an unrelated stage's ARG is out of scope"
+    );
+    assert!(
+        row.warnings
+            .iter()
+            .any(|warning| warning.code == "non-canonical-version"),
+        "the unresolved reference warns: {:?}",
+        row.warnings
+    );
+    Ok(())
+}
+
+/// A label in a stage the final image is not based on is dropped and
+/// warned; labels in a stage the final `FROM` chain reaches count.
+#[test]
+fn labels_follow_the_stage_reachability_rule() -> Result<(), DiscoverError> {
+    let unreachable = "FROM alpine AS build\n\
+                       LABEL org.opencontainers.image.version=\"1.0.0\"\n\
+                       FROM alpine\n";
+    let ctx = ctx_with(&[("Dockerfile", unreachable)]);
+    let rows = DockerAdapter::new().discover(&ctx)?;
+    let row = rows.first().expect("one row");
+    assert!(
+        row.version.is_none(),
+        "the intermediate stage's label never reaches the final image"
+    );
+    assert!(
+        row.warnings
+            .iter()
+            .any(|warning| warning.code == "unreachable-stage-label"),
+        "the dropped label warns: {:?}",
+        row.warnings
+    );
+
+    let reachable = "FROM alpine AS base\n\
+                     LABEL org.opencontainers.image.version=\"1.0.0\"\n\
+                     FROM base\n";
+    let ctx = ctx_with(&[("Dockerfile", reachable)]);
+    let rows = DockerAdapter::new().discover(&ctx)?;
+    let row = rows.first().expect("one row");
+    assert_eq!(
+        row.version.as_ref().expect("canonical version").to_string(),
+        "1.0.0",
+        "a stage the final FROM chain reaches carries its label"
+    );
+    Ok(())
+}
+
+/// A global `ARG` before the first `FROM` is inherited by a value-less
+/// redeclaration inside the stage (the reference's documented form).
+#[test]
+fn a_global_arg_is_inherited_by_a_stage_redeclaration() -> Result<(), DiscoverError> {
+    let body = "ARG VERSION=2.0.0\nFROM alpine\nARG VERSION\n\
+                LABEL org.opencontainers.image.version=\"${VERSION}\"\n";
+    let ctx = ctx_with(&[("Dockerfile", body)]);
+    let rows = DockerAdapter::new().discover(&ctx)?;
+    let row = rows.first().expect("one row");
+    assert_eq!(
+        row.version.as_ref().expect("canonical version").to_string(),
+        "2.0.0"
+    );
+    Ok(())
+}
+
+/// A `FROM` row with a `--platform=…` flag parses (the token carries an
+/// `=`, which must not stall the tokenizer).
+#[test]
+fn a_platform_flagged_from_row_parses() -> Result<(), DiscoverError> {
+    let body = "FROM --platform=$BUILDPLATFORM golang:1.22 AS build\n\
+                RUN go build ./...\n\
+                FROM --platform=linux/amd64 alpine:3.20\n\
+                LABEL org.opencontainers.image.version=\"1.2.3\"\n";
+    let ctx = ctx_with(&[("Dockerfile", body)]);
+    let rows = DockerAdapter::new().discover(&ctx)?;
+    let row = rows.first().expect("one row");
+    assert_eq!(
+        row.version.as_ref().expect("canonical version").to_string(),
+        "1.2.3"
+    );
+    Ok(())
+}
+
+/// An `ARG` row with an empty or unrepresentable default is consumed as
+/// no default — it never fails the whole manifest.
+#[test]
+fn an_empty_arg_default_never_fails_the_manifest() -> Result<(), DiscoverError> {
+    let body = "FROM alpine\nARG VERSION=\n\
+                LABEL org.opencontainers.image.version=\"1.2.3\"\n";
+    let ctx = ctx_with(&[("Dockerfile", body)]);
+    let rows = DockerAdapter::new().discover(&ctx)?;
+    let row = rows.first().expect("one row");
+    assert_eq!(
+        row.version.as_ref().expect("canonical version").to_string(),
+        "1.2.3"
+    );
+    Ok(())
+}
+
+/// An `ARG` declared in a stage is inherited by stages based on it, and
+/// stage names match case-insensitively.
+#[test]
+fn a_stage_inherits_its_base_stage_args_and_names_ignore_case() -> Result<(), DiscoverError> {
+    let body = "FROM alpine AS Builder\n\
+                ARG VERSION=1.2.3\n\
+                FROM builder AS final\n\
+                LABEL org.opencontainers.image.version=$VERSION\n";
+    let ctx = ctx_with(&[("Dockerfile", body)]);
+    let rows = DockerAdapter::new().discover(&ctx)?;
+    let row = rows.first().expect("one row");
+    assert_eq!(
+        row.version.as_ref().expect("canonical version").to_string(),
+        "1.2.3",
+        "the base stage's ARG default is inherited"
+    );
+    Ok(())
+}
+
+/// A value-less redeclaration in a derived stage keeps the inherited
+/// base-stage default instead of hiding it.
+#[test]
+fn a_valueless_redeclaration_keeps_the_inherited_default() -> Result<(), DiscoverError> {
+    let body = "FROM alpine AS base\n\
+                ARG VERSION=1.0.0\n\
+                FROM base AS mid\n\
+                ARG VERSION\n\
+                LABEL org.opencontainers.image.version=$VERSION\n";
+    let ctx = ctx_with(&[("Dockerfile", body)]);
+    let rows = DockerAdapter::new().discover(&ctx)?;
+    let row = rows.first().expect("one row");
+    assert_eq!(
+        row.version.as_ref().expect("canonical version").to_string(),
+        "1.0.0"
+    );
+    Ok(())
+}
