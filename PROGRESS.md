@@ -4261,8 +4261,25 @@ Status values: `not started` / `partial` / `done` / `blocked`.
   CODEOWNERS approval and the vuln scan stay open M12 steps (they need
   the forge and network surfaces); ADR-0068 records the pure
   clock-injected shape they land in.
-- **Tests.** 6 policy unit tests (`halyard-core`), 12 config resolve
-  tests, 7 CLI e2e tests (freeze active/past, hold pass/fail, min-bump
-  floor, max-bump ceiling, unmatched selector fail-closed, empty policy
-  refusal) across the three formats. Blind review + mutation checks
-  recorded in the session log.
+- **Tests.** 8 policy unit tests (`halyard-core`), 14 config resolve
+  tests, 9 CLI e2e tests (freeze active/past, hold pass/fail, min-bump
+  floor, max-bump ceiling, unmatched selector fail-closed, scoped `*`
+  selector, `--gates`/`--exit-code` conflict, empty policy refusal)
+  across the three formats.
+
+- **Blind review (fresh particle-1 subagent, scratch clone, adversarial
+  repros + mutation checks), fixed in `ce89d4c`.** 1 medium + 4 low
+  defects caught before landing: (1) medium — `packages = ["*"]` was
+  fail-open for scoped npm names (the path-oriented glob matcher never
+  lets `*` cross `/`), fixed by `glob::matches_name` (whole-name
+  globbing) with a CLI e2e; (2) low — vacuous bounds resolved:
+  `min = "none"` and `max = "major"` now refuse `E-CFG-POLICY`; (3) low
+  — `check --gates --exit-code` silently dropped the exit gate, now a
+  clap conflict; (4) low — GHA annotation property/message values are
+  escaped (`%`, `:`, `,`, CR, LF); (5) low — a hand-built gate breaking
+  the config invariants (inverted freeze window, empty selector) passed
+  vacuously, now fails closed in `evaluate` with the invariant
+  documented. Test gap the mutation pass found (30-day months and the
+  century leap rule) closed with two RFC 3339 negative cases. All ten
+  mutations were caught by the new tests except those two, which the
+  added cases now kill.
