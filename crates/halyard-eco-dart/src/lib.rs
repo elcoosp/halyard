@@ -31,10 +31,11 @@
 //! member manifest (*"considered relative to the directory containing
 //! your pubspec"*).
 //!
-//! pub.dev publishing documents no token env var (only `PUB_CACHE` and
-//! `PUB_HOSTED_URL`) — rows carry `publishable = false` (the engine's
-//! disabled shape; ADR-0060 D5, the Maven/NuGet posture) and the planner
-//! registry arm names `pub.dev`.
+//! The publish arm rides `dart pub publish` (dry: the documented
+//! `--dry-run`) and the pub.dev package probe; pub.dev documents no
+//! token env var (only `PUB_CACHE` and `PUB_HOSTED_URL`), so the tool's
+//! own stored credentials govern. A `publish_to: none` opt-out and a
+//! custom `publish_to` host keep the row unpublishable.
 
 use halyard_core::EcosystemAdapter;
 use halyard_core::discover::{
@@ -46,6 +47,7 @@ use semver::Version;
 
 pub mod edit;
 pub mod grammar;
+pub mod publish;
 
 /// The dart-family adapter (§7.3 discovery + manifest-edit subset).
 #[derive(Clone, Copy, Debug, Default)]
@@ -205,6 +207,7 @@ fn discover_workspace(
         .as_ref()
         .ok_or_else(|| name_required("pubspec.yaml"))?;
     let root_version = version_of(root, "pubspec.yaml")?;
+    let root_publishable = publishable(root, root_version.value.as_ref());
     let mut warnings = warnings_of(root, &root_name.text);
     let root_deps = DepInputs {
         ctx,
@@ -223,7 +226,7 @@ fn discover_workspace(
         manifest: "pubspec.yaml".to_owned(),
         version: root_version.value,
         version_source: root_version.source,
-        publishable: false,
+        publishable: root_publishable,
         deps: root_deps,
         tag_template: None,
         changelog: None,
@@ -259,6 +262,7 @@ fn discover_standalone(
             .as_ref()
             .ok_or_else(|| name_required("pubspec.yaml"))?;
         let version = version_of(root, "pubspec.yaml")?;
+        let root_publishable = publishable(root, version.value.as_ref());
         let mut warnings = warnings_of(root, &name.text);
         let deps = DepInputs {
             ctx,
@@ -277,7 +281,7 @@ fn discover_standalone(
             manifest: "pubspec.yaml".to_owned(),
             version: version.value,
             version_source: version.source,
-            publishable: false,
+            publishable: root_publishable,
             deps,
             tag_template: None,
             changelog: None,
@@ -296,6 +300,7 @@ fn discover_standalone(
         let manifest = RelPath::new(path).ok_or_else(manifest_path_error)?;
         let name = pubspec.name.as_ref().ok_or_else(|| name_required(path))?;
         let version = version_of(&pubspec, path)?;
+        let row_publishable = publishable(&pubspec, version.value.as_ref());
         let mut warnings = warnings_of(&pubspec, &name.text);
         let deps = DepInputs {
             ctx,
@@ -314,7 +319,7 @@ fn discover_standalone(
             manifest: path.clone(),
             version: version.value,
             version_source: version.source,
-            publishable: false,
+            publishable: row_publishable,
             deps,
             tag_template: None,
             changelog: None,
@@ -545,6 +550,13 @@ fn manifest_path_error() -> DiscoverError {
     }
 }
 
+/// Whether a row takes the publish decision: a canonical version exists
+/// and the pubspec does not opt out (`publish_to: none` prevents
+/// publication anywhere).
+fn publishable(pubspec: &grammar::Pubspec, version: Option<&Version>) -> bool {
+    version.is_some() && !pubspec.publish_to_none && !pubspec.publish_to_custom
+}
+
 /// The repo-relative directory of a pubspec path (`pubspec.yaml` → the
 /// root, `packages/a/pubspec.yaml` → `packages/a`).
 fn dir_of(manifest_path: &str) -> String {
@@ -629,6 +641,14 @@ fn warnings_of(pubspec: &grammar::Pubspec, subject: &str) -> Vec<DiscoveryWarnin
                 .to_owned(),
         });
     }
+    if pubspec.publish_to_custom {
+        warnings.push(DiscoveryWarning {
+            code: "publish-disabled",
+            subject: subject.to_owned(),
+            message: "`publish_to` names a custom hosted repository — outside the pub.dev                       probe's scope; the row records the unpublishable posture"
+                .to_owned(),
+        });
+    }
     if !pubspec.overrides.is_empty() {
         warnings.push(DiscoveryWarning {
             code: "unmodeled-override",
@@ -654,6 +674,7 @@ fn member_row(
         .as_ref()
         .ok_or_else(|| name_required(&member.manifest))?;
     let version = version_of(&member.pubspec, &member.manifest)?;
+    let row_publishable = publishable(&member.pubspec, version.value.as_ref());
     let mut warnings = warnings_of(&member.pubspec, &name.text);
     let deps = DepInputs {
         ctx,
@@ -672,7 +693,7 @@ fn member_row(
         manifest: member.manifest.clone(),
         version: version.value,
         version_source: version.source,
-        publishable: false,
+        publishable: row_publishable,
         deps,
         tag_template: None,
         changelog: None,

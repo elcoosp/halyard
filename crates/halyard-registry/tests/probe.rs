@@ -19,8 +19,8 @@ use std::time::Duration;
 
 use halyard_forge::transport::{HttpRequest, HttpResponse, MemoryTransport};
 use halyard_registry::{
-    CratesIo, DockerHub, MavenCentral, Npm, Nuget, PyPi, Registry, RegistrySleeper, RubyGems,
-    VisibilityPolicy, wait_until_visible,
+    CratesIo, DockerHub, MavenCentral, Npm, Nuget, PubDev, PyPi, Registry, RegistrySleeper,
+    RubyGems, VisibilityPolicy, wait_until_visible,
 };
 
 type BoxError = Box<dyn std::error::Error>;
@@ -416,6 +416,65 @@ fn rubygems_probe_invalid_names_never_reach_the_wire() {
 }
 
 #[test]
+fn pub_dev_probe_hits_the_documented_package_endpoint() -> Result<(), BoxError> {
+    let transport = MemoryTransport::new();
+    transport.enqueue(response(
+        200,
+        r#"{"name":"http","versions":[{"version":"1.7.0"},{"version":"0.13.0"}]}"#,
+    ));
+    let registry = PubDev::new(Arc::new(transport.clone()));
+    assert!(registry.published("http", "1.7.0")?);
+    let sent: &[HttpRequest] = &transport.sent();
+    let sent = sent.first().ok_or("the probe sent one request")?;
+    assert_eq!(sent.method, "GET");
+    assert_eq!(sent.url, "https://pub.dev/api/packages/http");
+    Ok(())
+}
+
+#[test]
+fn pub_dev_probe_absent_version_is_not_published() -> Result<(), BoxError> {
+    let transport = MemoryTransport::new();
+    transport.enqueue(response(
+        200,
+        r#"{"name":"http","versions":[{"version":"1.7.0"}]}"#,
+    ));
+    let registry = PubDev::new(Arc::new(transport));
+    assert!(!registry.published("http", "9.9.9")?);
+    Ok(())
+}
+
+#[test]
+fn pub_dev_probe_404_means_not_published() -> Result<(), BoxError> {
+    let transport = MemoryTransport::new();
+    transport.enqueue(response(404, ""));
+    let registry = PubDev::new(Arc::new(transport));
+    assert!(!registry.published("absent_pkg", "1.0.0")?);
+    Ok(())
+}
+
+#[test]
+fn pub_dev_probe_refuses_uninterpretable_documents_fail_closed() {
+    let transport = MemoryTransport::new();
+    transport.enqueue(response(200, "not json"));
+    let registry = PubDev::new(Arc::new(transport));
+    let error = registry
+        .published("http", "1.0.0")
+        .expect_err("garbage refuses");
+    assert_eq!(error.code(), "E-REG-PROTOCOL", "{error}");
+}
+
+#[test]
+fn pub_dev_probe_invalid_names_never_reach_the_wire() {
+    let transport = MemoryTransport::new();
+    let registry = PubDev::new(Arc::new(transport.clone()));
+    assert!(registry.published("", "1.0.0").is_err());
+    assert!(registry.published("Upper", "1.0.0").is_err());
+    assert!(registry.published("has space", "1.0.0").is_err());
+    assert!(registry.published("a/b", "1.0.0").is_err());
+    assert_eq!(transport.sent().len(), 0, "no request reaches the wire");
+}
+
+#[test]
 fn docker_hub_probe_hits_the_documented_namespace_tag_endpoint() -> Result<(), BoxError> {
     let transport = MemoryTransport::new();
     transport.enqueue(response(200, ""));
@@ -517,4 +576,15 @@ fn maven_central_probe_invalid_coordinates_never_reach_the_wire() {
     assert!(registry.published("core", "1.0.0/bad").is_err());
     let bad_group = MavenCentral::new(Arc::new(MemoryTransport::new()), "org..bad/");
     assert!(bad_group.published("core", "1.0.0").is_err());
+}
+
+#[test]
+fn pub_dev_probe_refuses_a_document_without_versions() {
+    let transport = MemoryTransport::new();
+    transport.enqueue(response(200, r#"{"name":"http"}"#));
+    let registry = PubDev::new(Arc::new(transport));
+    let error = registry
+        .published("http", "1.0.0")
+        .expect_err("no versions array refuses");
+    assert_eq!(error.code(), "E-REG-PROTOCOL", "{error}");
 }

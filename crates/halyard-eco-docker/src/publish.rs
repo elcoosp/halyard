@@ -5,13 +5,13 @@
 //! - the build step: `docker build -t <image> [-f <dockerfile>] .` —
 //!   `docker buildx build [OPTIONS] PATH | URL | -` (*"Start a build"*),
 //!   with `-t, --tag` (*"Image identifier (format:
-//!   [registry/]repository[:tag])"*) and `-f, --file` (*"Name of the
+//!   `[registry/]repository[:tag]`)"*) and `-f, --file` (*"Name of the
 //!   Dockerfile (default: PATH/Dockerfile)"*). The shell spawns the
 //!   build at the manifest's own directory, so the context is `.` and
 //!   `-f` names a variant manifest; the literal `Dockerfile` needs no
 //!   `-f` (it is the documented default).
-//! - the push step: `docker push <image>` — `docker image push
-//!   [OPTIONS] NAME[:TAG]` (*"Upload an image to a registry"*).
+//! - the push step: `docker push <image>` — the `docker image push`
+//!   usage \[OPTIONS\] NAME\[:TAG\] (*"Upload an image to a registry"*).
 //!
 //! `docker push` has no documented dry form, so the dry forecast runs
 //! the build half only and no flag is invented (ADR-0033). Credentials

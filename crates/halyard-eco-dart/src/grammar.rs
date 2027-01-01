@@ -57,6 +57,9 @@ pub struct Pubspec {
     /// The `publish_to` field carries the documented opt-out value
     /// `none` (*"to prevent publication anywhere"*).
     pub publish_to_none: bool,
+    /// The `publish_to` field names another host (custom hosted
+    /// repositories are outside the pub.dev probe's scope).
+    pub publish_to_custom: bool,
     /// The `resolution` field (`"workspace"` marks a pub-workspace
     /// member).
     pub resolution: Option<String>,
@@ -498,7 +501,17 @@ fn apply_scalar_key(
             }
         }
         "publish_to" => {
-            out.publish_to_none = value == "none";
+            let unquoted = value
+                .strip_prefix('"')
+                .and_then(|rest| rest.strip_suffix('"'))
+                .or_else(|| {
+                    value
+                        .strip_prefix('\'')
+                        .and_then(|rest| rest.strip_suffix('\''))
+                })
+                .unwrap_or(value);
+            out.publish_to_none = unquoted == "none";
+            out.publish_to_custom = !unquoted.is_empty() && unquoted != "none";
         }
         _ => {
             out.resolution = Some(value.to_owned());

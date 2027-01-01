@@ -604,12 +604,11 @@ fn release_row(
             // unpublishable at discovery). The registry name is the
             // documented push source's registry.
             Ecosystem::Nuget => ("nuget.org".to_owned(), None, None),
-            // Dart rows ride the engine's disabled shape until a pub.dev
-            // publish auth grammar exists (ADR-0060 D5 — the documented
-            // pub environment surface carries no token variable):
-            // `publishable = false` at discovery keeps `enabled` false —
-            // the registry name is truthful the day the auth arm flips
-            // it.
+            // Dart rows ride the documented `dart pub publish` argv arm
+            // (dry: `--dry-run`) and the pub.dev package probe; the
+            // registry name is pub.dev, and discovery keeps an opt-out
+            // (`publish_to: none`) or a custom host out of the publish
+            // path.
             Ecosystem::Dart => ("pub.dev".to_owned(), None, None),
             // RubyGems rows ride the engine's disabled shape until the
             // `gem build`/`gem push` argv arm lands (ADR-0061 D5 — the

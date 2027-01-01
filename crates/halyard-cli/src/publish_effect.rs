@@ -21,7 +21,7 @@ use halyard_publish::{
     scrub_secrets,
 };
 use halyard_registry::{
-    CratesIo, DockerHub, MavenCentral, Npm, Nuget, PyPi, RegistrySleeper, RubyGems,
+    CratesIo, DockerHub, MavenCentral, Npm, Nuget, PubDev, PyPi, RegistrySleeper, RubyGems,
 };
 
 /// The production spawn effect: `dry` selects the tool's documented
@@ -152,6 +152,15 @@ impl SpawnPublishEffect {
                     vec![("mvn", halyard_eco_maven::mvn_deploy_args(self.dry))]
                 }
             }
+            // Dart/pub (ADR-0060 continued): the published argv —
+            // `dart pub publish` (dry: the documented `--dry-run` form
+            // that verifies the package without uploading). pub.dev
+            // documents no token env var; the tool's own stored
+            // credentials govern (auth seam adds nothing).
+            "dart" => vec![(
+                "dart",
+                halyard_eco_dart::publish::dart_publish_args(self.dry),
+            )],
             // Docker image tags (ADR-0063 continued): the documented
             // two-step flow — `docker build -t <image> [-f <manifest>] .`
             // (the buildx build usage, the `-t/--tag` identifier and the
@@ -215,8 +224,8 @@ impl SpawnPublishEffect {
                     ecosystem: target.ecosystem.clone(),
                     message: format!(
                         "no publish tool grammar for ecosystem {other:?} — the adapter tables \
-                         cover cargo, npm, pypi, nuget, rubygems, maven/gradle and docker \
-                         (§13.4); extending one is an ADR"
+                         cover cargo, npm, pypi, nuget, rubygems, maven/gradle, dart and \
+                         docker (§13.4); extending one is an ADR"
                     ),
                     retryable: false,
                 });
@@ -366,7 +375,11 @@ pub fn publish_router(
         .with(
             "docker.io",
             Arc::new(DockerHub::new(Arc::clone(&transport))),
-        );
+        )
+        // The pub.dev probe arm (ADR-0060 continued): the plan
+        // contract's `pub.dev` registry name routes to the Hosted Pub
+        // Repository API V2 package endpoint.
+        .with("pub.dev", Arc::new(PubDev::new(Arc::clone(&transport))));
     // Distinct target registry names, sorted (I3): the resolution reads
     // local files only, so the iteration order cannot change outcomes —
     // but a deterministic decline order keeps the refusal message
@@ -385,6 +398,7 @@ pub fn publish_router(
             || name == "nuget.org"
             || name == "rubygems.org"
             || name == "docker.io"
+            || name == "pub.dev"
             || name == "maven-central"
         {
             continue;

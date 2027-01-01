@@ -549,6 +549,101 @@ impl Registry for RubyGems {
     }
 }
 
+/// The pub.dev version client (the `Dart/pub` cell's probe arm,
+/// ADR-0060 continued): one GET per probe over the Hosted Pub
+/// Repository API V2 endpoint `GET https://pub.dev/api/packages/<name>`
+/// (verified live: an existing package answers 200 with a JSON object
+/// carrying a `versions` array of `{ "version": … }` rows; a missing
+/// package answers 404). The contract mirrors [`Nuget`]: `404` => not
+/// published, `200` with the version row => published, everything else
+/// fail-closed (`E-REG-*`).
+pub struct PubDev {
+    transport: Arc<dyn HttpTransport>,
+    registry_base: String,
+}
+
+impl PubDev {
+    /// A client over `transport` probing the real pub.dev API.
+    #[must_use]
+    pub fn new(transport: Arc<dyn HttpTransport>) -> Self {
+        Self::with_registry_base(transport, "https://pub.dev")
+    }
+
+    /// A client probing a different API base (contract tests).
+    #[must_use]
+    pub fn with_registry_base(transport: Arc<dyn HttpTransport>, registry_base: &str) -> Self {
+        Self {
+            transport,
+            registry_base: registry_base.trim_end_matches('/').to_owned(),
+        }
+    }
+
+    /// The package endpoint URL of `name`.
+    ///
+    /// # Errors
+    ///
+    /// [`RegistryError::Name`] when `name` is not a valid pub package
+    /// name (lowercase ASCII letters, digits and underscores, starting
+    /// with a letter or underscore).
+    pub fn probe_url(&self, name: &str) -> Result<String, RegistryError> {
+        let valid = !name.is_empty()
+            && name
+                .chars()
+                .next()
+                .is_some_and(|c| c.is_ascii_lowercase() || c == '_')
+            && name
+                .chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_');
+        if !valid {
+            return Err(RegistryError::Name {
+                message: format!(
+                    "{name:?} is not a valid pub package name (lowercase ASCII letters, digits and underscores, starting with a letter or underscore) — the probe never sends an invalid name"
+                ),
+            });
+        }
+        Ok(format!(
+            "{}/api/packages/{name}",
+            self.registry_base.as_str()
+        ))
+    }
+}
+
+impl Registry for PubDev {
+    fn published(&self, name: &str, version: &str) -> Result<bool, RegistryError> {
+        let url = self.probe_url(name)?;
+        let response = self.transport.execute(HttpRequest {
+            method: "GET",
+            url,
+            headers: Vec::new(),
+            body: None,
+        })?;
+        if response.status == 404 {
+            return Ok(false);
+        }
+        if response.status != 200 {
+            return Err(RegistryError::Protocol {
+                message: format!(
+                    "the pub.dev API answered {} for {name} {version} (expected 200 or 404)",
+                    response.status
+                ),
+            });
+        }
+        let document: serde_json::Value =
+            serde_json::from_str(&response.body).map_err(|error| RegistryError::Protocol {
+                message: format!("the pub.dev package document is not JSON: {error}"),
+            })?;
+        let rows = document
+            .get("versions")
+            .and_then(serde_json::Value::as_array)
+            .ok_or_else(|| RegistryError::Protocol {
+                message: "the pub.dev package document carries no versions array".to_owned(),
+            })?;
+        Ok(rows
+            .iter()
+            .any(|row| row.get("version").and_then(serde_json::Value::as_str) == Some(version)))
+    }
+}
+
 /// The Docker Hub tag client (the `Docker image tags` cell's probe arm,
 /// ADR-0063 continued): one HEAD per probe over the documented Docker
 /// Hub API 2-beta route

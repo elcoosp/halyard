@@ -50,9 +50,8 @@ pub enum Ecosystem {
     /// Dart/pub (`pubspec.yaml` manifests, M8 — ADR-0060): versions are
     /// the pubspec's own `version` rows (the documented three-number
     /// semver grammar; only semver-parseable spellings are canonical per
-    /// ADR-0056's discipline), and pub.dev publishing documents no token
-    /// env var — the row publishes as the engine's disabled shape until
-    /// a pub.dev auth grammar exists.
+    /// ADR-0056's discipline), and the publish arm rides
+    /// `dart pub publish` (dry: `--dry-run`) with the pub.dev probe.
     Dart,
     /// The `RubyGems` ecosystem (`*.gemspec` manifests, M8 — ADR-0061):
     /// versions are the gemspec's `version` attribute rows at the

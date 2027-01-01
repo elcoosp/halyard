@@ -1634,7 +1634,12 @@ builds the qualified name; the literal span in `version.rb` is the edit
 site) and a local variable bound to a `File.read(...'VERSION'...)` call
 through the gem-root `VERSION` file (its trimmed content is the edit
 site); the apply shell routes `version.rb` and `VERSION` to the
-rubygems patch, and the discovery walk collects both files.
+rubygems patch, and the discovery walk collects both files. The
+Dart/pub cell's publish half ships: `dart pub publish` (dry: the
+documented `--dry-run`), the pub.dev Hosted Pub Repository API V2
+package probe (`GET pub.dev/api/packages/<name>`, a `versions` row
+match), registered under `pub.dev`, and rows flip `publishable = true`
+unless the pubspec opts out with `publish_to: none`.
 )*
 
 ### YEAR 3 — Moat & platform

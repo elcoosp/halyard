@@ -1,7 +1,7 @@
 //! The Dart/pub planning contract (M8, the §17 **Dart/pub** cell —
 //! ADR-0060): a dart package with a canonical `version` plans a normal
 //! release row whose publish decision carries the engine's **disabled
-//! shape** — `registry: "pub.dev"` (the ecosystem's canonical registry,
+//! shape — `registry: "pub.dev"` (the ecosystem's canonical registry,
 //! truthful the day the argv/auth arm lands) with `enabled: false` (the
 //! adapter discovers `publishable = false` until a pub.dev publish
 //! auth grammar exists — the documented environment surface carries no
@@ -65,7 +65,7 @@ fn push_dart_pkg(ws: &mut Workspace, name: &str, version: &str) -> Option<PkgId>
         manifest: RelPath::new("packages/app/pubspec.yaml")?,
         version: Some(Version::parse(version).ok()?),
         version_source: VersionSource::Local,
-        publishable: false,
+        publishable: true,
         deps: Vec::new(),
         // The group default (`{name}-v{version}`) — the dart adapter
         // invents no dart-specific tag shape.
@@ -148,13 +148,13 @@ fn cfg() -> PlanConfig {
     }
 }
 
-/// A canonical dart package plans a normal release row with the engine's
-/// disabled publish shape: `registry` names the canonical pub.dev,
-/// `enabled` is false (the adapter's `publishable = false` posture — no
-/// pub.dev publish auth grammar exists yet, ADR-0060), and the edit set
-/// aims the version patch at the pubspec's own-version site.
+/// A canonical dart package plans a normal release row with the enabled
+/// publish shape: `registry` names the canonical pub.dev, `enabled` is
+/// true (the `dart pub publish` argv arm exists, ADR-0060 continued),
+/// and the edit set aims the version patch at the pubspec's own-version
+/// site.
 #[test]
-fn a_dart_row_plans_with_the_disabled_publish_shape() -> Result<(), Box<dyn std::error::Error>> {
+fn a_dart_row_plans_with_the_enabled_publish_shape() -> Result<(), Box<dyn std::error::Error>> {
     let mut ws = Workspace::new();
     let app = push_dart_pkg(&mut ws, "app", "1.0.0").expect("fixture package");
     let commits = vec![commit(1, "feat").expect("fixture commit")];
@@ -168,8 +168,8 @@ fn a_dart_row_plans_with_the_disabled_publish_shape() -> Result<(), Box<dyn std:
     let publish = row.publish.as_ref().expect("a publish decision exists");
     assert_eq!(publish.registry, "pub.dev", "the canonical registry");
     assert!(
-        !publish.enabled,
-        "the disabled shape: no pub.dev publish auth grammar exists yet"
+        publish.enabled,
+        "the dart pub publish argv arm exists — the publish decision is enabled"
     );
     assert!(publish.access.is_none() && publish.provenance.is_none());
     // The edit set: the version patch aims at the pubspec's own site and

@@ -621,3 +621,46 @@ fn a_repository_without_pubspecs_yields_no_rows() {
     let rows = DartAdapter::new().discover(&ctx).expect("discovery");
     assert_empty(&rows);
 }
+
+/// The publish gate: a canonical version is publishable; a quoted
+/// `publish_to: "none"` opt-out and a custom hosted repository keep the
+/// row unpublishable with a warning.
+#[test]
+fn the_publish_gate_respects_publish_to() {
+    let ctx = ctx_with(&[
+        (
+            "a/pubspec.yaml",
+            "name: a\nversion: 1.0.0\npublish_to: \"none\"\n",
+        ),
+        (
+            "b/pubspec.yaml",
+            "name: b\nversion: 1.0.0\npublish_to: https://my.pub.example\n",
+        ),
+        ("c/pubspec.yaml", "name: c\nversion: 1.0.0\n"),
+    ]);
+    let rows = DartAdapter::new().discover(&ctx).expect("discovery");
+    let row = |name: &str| {
+        rows.iter()
+            .find(|row| row.name == name)
+            .unwrap_or_else(|| panic!("row {name}"))
+    };
+    assert!(!row("a").publishable, "quoted none is the opt-out");
+    assert!(
+        row("a")
+            .warnings
+            .iter()
+            .any(|warning| warning.code == "publish-disabled"),
+        "the opt-out warns: {:?}",
+        row("a").warnings
+    );
+    assert!(!row("b").publishable, "a custom host is outside pub.dev");
+    assert!(
+        row("b")
+            .warnings
+            .iter()
+            .any(|warning| warning.code == "publish-disabled"),
+        "the custom host warns: {:?}",
+        row("b").warnings
+    );
+    assert!(row("c").publishable, "a canonical package is publishable");
+}

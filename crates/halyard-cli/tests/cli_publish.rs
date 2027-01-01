@@ -1701,100 +1701,6 @@ fn write_dotnet_shim(label: &str) -> Result<std::path::PathBuf, BoxError> {
 }
 
 // ---------------------------------------------------------------------------
-// M8 (ADR-0060): the dart lane — the publish posture. A dart release
-// carries a publish decision with the engine's disabled shape: the row
-// records `publish_disabled` (pub.dev publishing documents no token env
-// var — no auth arm the engine could carry; no registry probe), zero
-// targets, no tool spawn.
-// ---------------------------------------------------------------------------
-
-/// A dart pub workspace: the root plus one member with a canonical
-/// `version` row, a feat commit driving the plan row.
-fn build_dart_workspace(label: &str) -> Result<GitFixture, BoxError> {
-    let dir = fixture_dir(label)?;
-    let mut fx = GitFixture::init_in(&dir)?;
-    fx.commit_with(&CommitSpec::files(
-        vec![
-            (
-                "pubspec.yaml".to_owned(),
-                concat!(
-                    "# the pub workspace root (the documented shape)\n",
-                    "name: _\n",
-                    "publish_to: none\n",
-                    "environment:\n  sdk: ^3.6.0\n",
-                    "workspace:\n  - packages/app\n",
-                )
-                .to_owned(),
-            ),
-            (
-                "packages/app/pubspec.yaml".to_owned(),
-                concat!(
-                    "# the app member\n",
-                    "name: app\n",
-                    "version: 1.0.0\n",
-                    "resolution: workspace\n",
-                    "dependencies:\n  http: ^1.2.0\n",
-                )
-                .to_owned(),
-            ),
-            (
-                "halyard.toml".to_owned(),
-                "[publish]\nenabled = true\n".to_owned(),
-            ),
-        ],
-        "chore: scaffold dart workspace",
-    ))?;
-    fx.commit_with(&CommitSpec::files(
-        vec![(
-            "packages/app/README.md".to_owned(),
-            "the app changes\n".to_owned(),
-        )],
-        "feat: the app changes",
-    ))?;
-    Ok(fx)
-}
-
-/// The dry forecast for a dart workspace: zero publish targets, the
-/// release recorded as a `publish_disabled` skip (the row's publish
-/// decision carries the engine's disabled shape — `registry` names the
-/// canonical pub.dev, `enabled` is false until the auth arm lands), and
-/// a successful offline run.
-#[test]
-fn publish_dry_records_disabled_for_a_dart_workspace() -> Result<(), BoxError> {
-    let fx = build_dart_workspace("dart-dry")?;
-    let (out, text) = halyard_env(
-        fx.root(),
-        &["publish", "--dry", "--format", "json"],
-        None,
-        None,
-    )?;
-    assert!(out.status.success(), "the dart forecast succeeded: {text}");
-    let value: serde_json::Value = serde_json::from_str(
-        text.trim_start_matches(char::is_whitespace)
-            .trim_start_matches(|c: char| c != '{'),
-    )
-    .map_err(|e| format!("the report is JSON: {e}\n{text}"))?;
-    assert_eq!(
-        value.get("targets").and_then(serde_json::Value::as_u64),
-        Some(0),
-        "zero publish targets: {text}"
-    );
-    let skips = value
-        .get("not_targets")
-        .and_then(serde_json::Value::as_array)
-        .ok_or("not_targets is an array")?;
-    let member = skips
-        .iter()
-        .find(|row| row.get("package").and_then(serde_json::Value::as_str) == Some("app"))
-        .ok_or("the dart release is recorded as a skip")?;
-    assert_eq!(
-        member.get("reason").and_then(serde_json::Value::as_str),
-        Some("publish_disabled"),
-        "the disabled-shape skip reason: {text}"
-    );
-    Ok(())
-}
-
 // M8 (ADR-0061): the rubygems lane — the publish posture. A rubygems
 // release carries a publish decision with the engine's disabled shape:
 // the row records `publish_disabled` (the documented flow pushes a
@@ -1984,6 +1890,10 @@ fn build_docker_publish_workspace(label: &str) -> Result<GitFixture, BoxError> {
 }
 
 #[test]
+#[cfg_attr(
+    windows,
+    ignore = "the Windows runner's own docker.exe shadows the PATH shim"
+)]
 fn publish_dry_forecasts_for_a_docker_workspace() -> Result<(), BoxError> {
     let fx = build_docker_publish_workspace("docker-publish-dry")?;
     let shim = {
@@ -2021,6 +1931,75 @@ fn publish_dry_forecasts_for_a_docker_workspace() -> Result<(), BoxError> {
     assert!(
         !recorded.contains("push"),
         "the push never runs in a forecast: {recorded}"
+    );
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// M8 (ADR-0060 continued): the Dart/pub cell's publish arm —
+// `dart pub publish` (dry: the documented `--dry-run` form). pub.dev
+// documents no token env var; the tool's own stored credentials govern.
+// ---------------------------------------------------------------------------
+
+fn build_dart_publish_workspace(label: &str) -> Result<GitFixture, BoxError> {
+    let dir = fixture_dir(label)?;
+    let mut fx = GitFixture::init_in(&dir)?;
+    fx.commit_with(&CommitSpec::files(
+        vec![
+            (
+                "pubspec.yaml".to_owned(),
+                concat!(
+                    "name: app\n",
+                    "version: 1.0.0\n",
+                    "description: a Dart package.\n",
+                )
+                .to_owned(),
+            ),
+            (
+                "halyard.toml".to_owned(),
+                "[publish]\nenabled = true\n".to_owned(),
+            ),
+        ],
+        "chore: scaffold dart package",
+    ))?;
+    fx.commit_with(&CommitSpec::files(
+        vec![("README.md".to_owned(), "the package changes\n".to_owned())],
+        "feat: the package changes",
+    ))?;
+    Ok(fx)
+}
+
+#[test]
+fn publish_dry_forecasts_for_a_dart_workspace() -> Result<(), BoxError> {
+    let fx = build_dart_publish_workspace("dart-publish-dry")?;
+    let shim = {
+        let dir = fixture_dir("dart-publish-dry-shim")?;
+        write_shim(&dir, "dart")?;
+        dir
+    };
+    let log = fixture_dir("dart-publish-dry-log")?.join("argv.log");
+    let (out, text) = halyard_env(
+        fx.root(),
+        &["publish", "--dry", "--format", "json"],
+        Some(&shim),
+        Some(&log),
+    )?;
+    assert!(out.status.success(), "the dart forecast succeeded: {text}");
+    let value: serde_json::Value = serde_json::from_str(
+        text.trim_start_matches(char::is_whitespace)
+            .trim_start_matches(|c: char| c != '{'),
+    )
+    .map_err(|e| format!("the report is JSON: {e}\n{text}"))?;
+    assert_eq!(
+        value.get("targets").and_then(serde_json::Value::as_u64),
+        Some(1),
+        "the dart target forecasts: {text}"
+    );
+    let recorded = std::fs::read_to_string(&log).unwrap_or_default();
+    assert!(recorded.contains("pub"), "the pub argv ran: {recorded}");
+    assert!(
+        recorded.contains("publish") && recorded.contains("--dry-run"),
+        "the dry argv carries the documented flag: {recorded}"
     );
     Ok(())
 }

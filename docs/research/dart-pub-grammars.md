@@ -255,3 +255,32 @@ engine's auth seam could carry):
   regenerates it), so the adapter rides the trait's documented
   `NeedsNative`/`Unsupported` declines (the PyPI cell's uv.lock shape);
   the `dart pub get` native-refresh arm stays a recorded-open remainder.
+
+
+## Update 2027-01-01 — the publish arm and the pub.dev probe
+
+The Dart publishing guide (VERIFIED at session time) documents the
+publish command and its dry form:
+
+> Use the `dart pub publish` command to publish your package for the
+> first time or to update it to a new version.
+>
+> To test how `dart pub publish` will work, you can perform a dry run:
+>
+> ```
+> $ dart pub publish --dry-run
+> ```
+
+The dry run verifies the package and lists the files it intends to
+publish without uploading. pub.dev documents no token environment
+variable (only `PUB_CACHE` and `PUB_HOSTED_URL`), so the tool's own
+stored credentials govern and the auth seam adds nothing (invariant
+I7).
+
+`pub.dev` implements the Hosted Pub Repository Specification V2; the
+package endpoint `GET https://pub.dev/api/packages/<package>` (verified
+live: an existing package answers 200 with a JSON object carrying a
+`versions` array of `{ "version": … }` rows; a missing package answers
+404) backs the resume/visibility probe. Rows whose version is canonical
+and whose pubspec does not opt out (`publish_to: none`) flip to
+`publishable = true`.
