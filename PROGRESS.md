@@ -4349,6 +4349,20 @@ Status values: `not started` / `partial` / `done` / `blocked`.
 - **Tests.** 3 parser unit tests, 1 policy test (owned / unowned /
   missing / ownerless / nothing pending), 5 config resolve tests, 4 CLI
   e2e (owned, unowned, missing document, named file).
+- **Blind review (fresh particle-1 subagent, /tmp clone, adversarial
+  repros + mutation checks), fixed in the follow-up commit.** 1 medium +
+  2 low defects caught before landing: (1) medium — an inline `#` comment
+  after the owners was read as an owner, so an ownerless rule passed
+  (`/Cargo.toml # unowned` owned the path); the owner list now stops at
+  the first `#` and the ownerless rule refuses as before; (2) low — the
+  E-CLI-GATES message and the E-CFG-POLICY hint did not enumerate `cel`
+  and `codeowners`; (3) low — GitHub reads a bare ownerless rule as
+  "explicitly unowned" while this parser refuses the document
+  (fail-closed direction, recorded in ADR-0070). Mutation pass: 9 of 12
+  caught; the 3 survivors (dropped selector fail-closed check in the
+  codeowners gate, dropped manifest-lookup fail-closed path, reversed
+  CLI lookup order) were closed by two policy cases and a CLI e2e that
+  proves `.github/CODEOWNERS` wins over the root document.
 - **Still open, recorded.** The approval state itself (who approved),
   required checks and the vulnerability scan stay the network-bound M12
   items.

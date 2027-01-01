@@ -4444,8 +4444,8 @@ fn render_policy_gates(
         return Err(CliError::new(
             "E-CLI-GATES",
             "`check --gates` found no `[[policy]]` gates to evaluate — add at least one gate \
-             (freeze | min-bump | max-bump | hold) to halyard.toml (fail-closed: a gate that \
-             tests nothing is not a pass)",
+             (freeze | min-bump | max-bump | hold | cel | codeowners) to halyard.toml \
+             (fail-closed: a gate that tests nothing is not a pass)",
         ));
     }
     let workspace = &context.discovery.workspace;

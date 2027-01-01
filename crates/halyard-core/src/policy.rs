@@ -1089,5 +1089,31 @@ mod tests {
             no_release.passed,
             "nothing pending: the gate has nothing to own"
         );
+        let typo_gate = PolicyGate {
+            id: "typo".to_owned(),
+            kind: GateKind::Codeowners {
+                packages: vec!["nope-*".to_owned()],
+                file: None,
+            },
+        };
+        let typo = evaluate_with(
+            std::slice::from_ref(&typo_gate),
+            &inputs(Some("* @default\n")),
+        );
+        assert!(
+            !typo.passed,
+            "a selector matching no workspace package fails closed: {typo:?}"
+        );
+        let unknown_manifest = evaluate_with(
+            std::slice::from_ref(&gate),
+            &PolicyInputs {
+                package_manifests: &[],
+                ..inputs(Some("* @default\n"))
+            },
+        );
+        assert!(
+            !unknown_manifest.passed,
+            "a selected release with no manifest path fails closed: {unknown_manifest:?}"
+        );
     }
 }

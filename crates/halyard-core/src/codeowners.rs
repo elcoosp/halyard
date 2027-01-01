@@ -7,7 +7,8 @@
 //! purely and deterministically (no I/O, no network — the forge's
 //! approval state is a later, network-bound step).
 //!
-//! Supported grammar: `#` comments, blank lines, `[section]` headers
+//! Supported grammar: `#` comments (whole-line and trailing inline),
+//! blank lines, `[section]` headers
 //! (ignored), and rule lines carrying a pattern plus one or more owners
 //! (`@user`, `@org/team` or an email). Patterns follow the documented
 //! gitignore-like shape: a leading `/` anchors to the repo root, a
@@ -52,7 +53,11 @@ pub fn parse(text: &str) -> Result<Vec<Rule>, String> {
                 index + 1
             ));
         }
-        let owners: Vec<String> = parts.map(str::to_owned).collect();
+        // An inline `#` starts a comment: the owners stop there.
+        let owners: Vec<String> = parts
+            .take_while(|token| !token.starts_with('#'))
+            .map(str::to_owned)
+            .collect();
         if owners.is_empty() {
             return Err(format!(
                 "line {}: the rule `{pattern}` names no owner",
@@ -147,6 +152,18 @@ mod tests {
         assert!(error.contains("names no owner"), "{error}");
         let error = parse("!/secret\n@a\n").expect_err("negation refuses");
         assert!(error.contains("negation"), "{error}");
+    }
+
+    #[test]
+    fn an_inline_comment_ends_the_owner_list() {
+        let rules = parse("/Cargo.toml @root-team # the release owners\n").expect("parses");
+        assert_eq!(
+            rules.first().map(|rule| rule.owners.clone()),
+            Some(vec!["@root-team".to_owned()]),
+            "the comment is not an owner"
+        );
+        let error = parse("/Cargo.toml # nobody yet\n").expect_err("ownerless refuses");
+        assert!(error.contains("names no owner"), "{error}");
     }
 
     #[test]

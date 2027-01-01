@@ -20,14 +20,18 @@ gate engine (I5).
 ## Decision
 
 - **A CODEOWNERS parser in core** (`halyard_core::codeowners`): the
-  documented line grammar (`pattern owner…`, `#` comments, blank lines,
-  `[section]` headers ignored) and GitHub's **last match wins** rule.
+  documented line grammar (`pattern owner…`, whole-line and trailing
+  inline `#` comments, blank lines, `[section]` headers ignored) and
+  GitHub's **last match wins** rule.
   Patterns follow the documented gitignore-like shape: a leading `/`
   anchors to the root, a trailing `/` means everything under that
   directory, `*` matches within a segment and `**` crosses segments
   (the shared [`crate::glob`] grammar), and a pattern with no `/`
   matches a basename at any depth. Fail-closed: a rule line with no
-  owner or a `!` negation pattern is an error, not a silent skip.
+  owner (after any inline comment strips) or a `!` negation pattern is
+  an error, not a silent skip — GitHub reads an ownerless rule as
+  "explicitly unowned", this parser refuses the document instead so an
+  unowned path can never pass.
 - **One more gate kind**: `kind = "codeowners"` with `packages` globs
   (which pending releases to check) and an optional `file` (the
   CODEOWNERS path; otherwise GitHub's documented lookup order —

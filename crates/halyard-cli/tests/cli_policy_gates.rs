@@ -415,3 +415,28 @@ fn a_codeowners_gate_reads_the_named_file() -> Result<(), BoxError> {
     );
     Ok(())
 }
+
+#[test]
+fn the_codeowners_lookup_prefers_the_github_path() -> Result<(), BoxError> {
+    let mut fx = build_owned_workspace(
+        "codeowners-lookup",
+        "[[policy]]\nid = \"owners\"\nkind = \"codeowners\"\npackages = [\"solo\"]\n",
+        Some("/docs/ @docs-team\n"),
+    )?;
+    // A root document that WOULD own the manifest: `.github/CODEOWNERS`
+    // is read first, so the gate must still fail on the unowned path.
+    fx.write("CODEOWNERS", "* @root-team\n")?;
+    fx.stage_all()?;
+    fx.commit("chore: add a root CODEOWNERS")?;
+    pending_feat(&mut fx)?;
+    let (code, text) = halyard(fx.root(), &["check", "--gates", "--format", "json"])?;
+    assert_eq!(
+        code, 1,
+        "the .github/CODEOWNERS document wins over the root one: {text}"
+    );
+    assert!(
+        text.contains("no CODEOWNER"),
+        "the manifest is unowned under the document read first: {text}"
+    );
+    Ok(())
+}
