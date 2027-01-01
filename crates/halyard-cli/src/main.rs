@@ -4454,6 +4454,17 @@ fn render_policy_gates(
         .iter()
         .filter_map(|package| workspace.interner().get(package.name))
         .collect();
+    let manifests: Vec<(&str, &str)> = workspace
+        .packages()
+        .iter()
+        .filter_map(|package| {
+            Some((
+                workspace.interner().get(package.name)?,
+                package.manifest.as_str(),
+            ))
+        })
+        .collect();
+    let codeowners = read_codeowners(&context.config.policy_gates);
     let now_unix = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_err(|error| {
@@ -4463,11 +4474,15 @@ fn render_policy_gates(
             )
         })?
         .as_secs();
-    let report = halyard_core::policy::evaluate(
+    let report = halyard_core::policy::evaluate_with(
         &context.config.policy_gates,
-        &names,
-        &plan.releases,
-        now_unix,
+        &halyard_core::policy::PolicyInputs {
+            workspace_packages: &names,
+            package_manifests: &manifests,
+            releases: &plan.releases,
+            codeowners: codeowners.as_deref(),
+            now_unix,
+        },
     );
     match cli.format {
         Format::Json => print_pretty_json(&render::policy_report_json(&report))?,
@@ -4479,6 +4494,27 @@ fn render_policy_gates(
     } else {
         ExitCode::from(1)
     })
+}
+
+/// Reads the repository's CODEOWNERS document for the `codeowners`
+/// gates: the path a gate names, else GitHub's documented lookup order
+/// (`.github/CODEOWNERS`, `CODEOWNERS`, `docs/CODEOWNERS`). `None` when
+/// no document is readable — the gate fails closed and says so.
+fn read_codeowners(gates: &[halyard_core::policy::PolicyGate]) -> Option<String> {
+    let named = gates.iter().find_map(|gate| match &gate.kind {
+        halyard_core::policy::GateKind::Codeowners { file, .. } => file.clone(),
+        _ => None,
+    });
+    let candidates: Vec<String> = match named {
+        Some(path) => vec![path],
+        None => [".github/CODEOWNERS", "CODEOWNERS", "docs/CODEOWNERS"]
+            .iter()
+            .map(|path| (*path).to_owned())
+            .collect(),
+    };
+    candidates
+        .iter()
+        .find_map(|path| std::fs::read_to_string(path).ok())
 }
 
 /// The pending-releases render (the no-title path).

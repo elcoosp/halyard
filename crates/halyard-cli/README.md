@@ -443,6 +443,13 @@ expression over `now` (Unix seconds), `packages` and `releases`
 `E-CFG-POLICY` at resolve, and a non-boolean or unevaluable expression
 fails the gate closed.
 
+A `codeowners` gate (M12 step 3, ADR-0070) checks that every selected
+pending release's manifest path resolves to an owner in the
+repository's CODEOWNERS document (last match wins; `file` names the
+document, otherwise `.github/CODEOWNERS`, `CODEOWNERS` or
+`docs/CODEOWNERS` is read) and fails closed when the document is
+missing, unparseable, or leaves a path unowned.
+
 Each gate reports a verdict with its subjects in the human,
 `halyard-policy/v1` JSON and GHA formats; a selector matching no
 workspace package fails closed (`E-CFG-POLICY` on a malformed entry,

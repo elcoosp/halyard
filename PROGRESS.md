@@ -4326,3 +4326,29 @@ Status values: `not started` / `partial` / `done` / `blocked`.
   pins the depth refusal at the config layer.
 - **Still open, recorded.** Required checks, CODEOWNERS approval and the
   vulnerability scan stay the network-bound M12 items.
+
+### 2027-01-01 — M12 step 3: CODEOWNERS coverage gate (ADR-0070)
+
+- **The parser (`halyard_core::codeowners`).** The documented CODEOWNERS
+  line grammar (`pattern owner…`, `#` comments, blank lines, `[section]`
+  headers ignored) with GitHub's **last match wins** rule: a leading `/`
+  anchors to the root, a trailing `/` means everything under that
+  directory, `*` stays within a segment and `**` crosses segments (the
+  shared glob grammar), and a bare pattern matches a basename at any
+  depth. Fail-closed: an ownerless rule or a `!` negation is an error.
+- **The gate (`kind = "codeowners"`, `packages`, optional `file`).** The
+  subject is each selected pending release's manifest path; the gate
+  fails closed when the document is missing, unparseable, leaves a path
+  unowned or has no manifest path to check, and passes when no selected
+  package is releasing. One document governs a repository, so two
+  `codeowners` gates naming different files refuse `E-CFG-POLICY`.
+  `PolicyInputs` + `evaluate_with` carry the CODEOWNERS text and the
+  `(package, manifest path)` rows; `evaluate` keeps its step-1 signature
+  as a wrapper. The CLI reads the document (named path or GitHub's
+  documented lookup order).
+- **Tests.** 3 parser unit tests, 1 policy test (owned / unowned /
+  missing / ownerless / nothing pending), 5 config resolve tests, 4 CLI
+  e2e (owned, unowned, missing document, named file).
+- **Still open, recorded.** The approval state itself (who approved),
+  required checks and the vulnerability scan stay the network-bound M12
+  items.

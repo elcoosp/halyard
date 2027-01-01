@@ -1412,3 +1412,130 @@ fn a_runaway_cel_expression_refuses_instead_of_overflowing() {
         "the reason names the depth cap: {error}"
     );
 }
+
+// ---------------------------------------------------------------------------
+// M12 step 3 (ADR-0070): the `codeowners` gate — the selector plus an
+// optional CODEOWNERS path.
+// ---------------------------------------------------------------------------
+
+#[test]
+fn a_codeowners_gate_resolves_its_selector_and_optional_file() -> Result<(), Box<dyn Error>> {
+    let src = r#"
+[[policy]]
+id = "release-owners"
+kind = "codeowners"
+packages = ["*"]
+"#;
+    let resolved = resolve(&[Layer::Defaults, Layer::File(policy_config(src)?)])?;
+    let gate = resolved.policy_gates.first().ok_or("one gate")?;
+    assert!(
+        matches!(&gate.kind, halyard_core::policy::GateKind::Codeowners { packages, file }
+            if packages == &vec!["*".to_owned()] && file.is_none()),
+        "the selector rides and file stays the lookup order: {:?}",
+        gate.kind
+    );
+    let src = r#"
+[[policy]]
+id = "release-owners"
+kind = "codeowners"
+packages = ["core-*"]
+file = ".github/CODEOWNERS"
+"#;
+    let resolved = resolve(&[Layer::Defaults, Layer::File(policy_config(src)?)])?;
+    assert!(matches!(
+        resolved.policy_gates.first().map(|g| &g.kind),
+        Some(halyard_core::policy::GateKind::Codeowners { file: Some(path), .. })
+            if path == ".github/CODEOWNERS"
+    ));
+    Ok(())
+}
+
+#[test]
+fn a_codeowners_gate_without_packages_refuses() {
+    let src = r#"
+[[policy]]
+id = "release-owners"
+kind = "codeowners"
+"#;
+    let error = resolve(&[
+        Layer::Defaults,
+        Layer::File(policy_config(src).expect("parses")),
+    ])
+    .expect_err("a selector-less codeowners gate refuses");
+    assert_eq!(error.code(), "E-CFG-POLICY");
+    assert!(
+        error
+            .to_string()
+            .contains("`packages` must name at least one glob"),
+        "the reason names the missing selector: {error}"
+    );
+}
+
+#[test]
+fn a_codeowners_gate_with_an_absolute_file_refuses() {
+    let src = r#"
+[[policy]]
+id = "release-owners"
+kind = "codeowners"
+packages = ["*"]
+file = "/etc/CODEOWNERS"
+"#;
+    let error = resolve(&[
+        Layer::Defaults,
+        Layer::File(policy_config(src).expect("parses")),
+    ])
+    .expect_err("an absolute CODEOWNERS path refuses");
+    assert_eq!(error.code(), "E-CFG-POLICY");
+    assert!(
+        error.to_string().contains("normalized repo-relative path"),
+        "the reason names the path rule: {error}"
+    );
+}
+
+#[test]
+fn two_codeowners_gates_naming_different_files_refuse() {
+    let src = r#"
+[[policy]]
+id = "owners-a"
+kind = "codeowners"
+packages = ["a"]
+file = ".github/CODEOWNERS"
+
+[[policy]]
+id = "owners-b"
+kind = "codeowners"
+packages = ["b"]
+file = "docs/CODEOWNERS"
+"#;
+    let error = resolve(&[
+        Layer::Defaults,
+        Layer::File(policy_config(src).expect("parses")),
+    ])
+    .expect_err("two documents refuse");
+    assert_eq!(error.code(), "E-CFG-POLICY");
+    assert!(
+        error.to_string().contains("one CODEOWNERS document"),
+        "the reason names the rule: {error}"
+    );
+}
+
+#[test]
+fn another_kind_with_a_file_refuses() {
+    let src = r#"
+[[policy]]
+id = "pinned"
+kind = "hold"
+packages = ["pinned-*"]
+file = ".github/CODEOWNERS"
+"#;
+    let error = resolve(&[
+        Layer::Defaults,
+        Layer::File(policy_config(src).expect("parses")),
+    ])
+    .expect_err("a hold gate with a file refuses");
+    assert_eq!(error.code(), "E-CFG-POLICY");
+    assert!(
+        error.to_string().contains("takes only `packages`"),
+        "the reason names the kind's fields: {error}"
+    );
+}

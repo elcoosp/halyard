@@ -745,6 +745,7 @@ fn policy_gates_of(
 ) -> Result<Vec<halyard_core::policy::PolicyGate>, ConfigError> {
     use halyard_core::policy::PolicyGate;
     let mut seen: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+    let mut codeowners_file: Option<String> = None;
     let mut gates = Vec::with_capacity(entries.len());
     for (index, entry) in entries.iter().enumerate() {
         let label = entry
@@ -767,6 +768,24 @@ fn policy_gates_of(
             return Err(policy_fail(&label, "duplicate `id`"));
         }
         let kind = policy_kind_of(entry, &label)?;
+        if let halyard_core::policy::GateKind::Codeowners {
+            file: Some(file), ..
+        } = &kind
+        {
+            if let Some(previous) = codeowners_file
+                .as_deref()
+                .filter(|previous| *previous != file)
+            {
+                return Err(policy_fail(
+                    &label,
+                    &format!(
+                        "`file` names {file:?} but another codeowners gate names \
+                         {previous:?} — one CODEOWNERS document governs a repository"
+                    ),
+                ));
+            }
+            codeowners_file = Some(file.clone());
+        }
         gates.push(PolicyGate {
             id: id.to_owned(),
             kind,
@@ -810,16 +829,16 @@ fn policy_kind_of(
     let expression = entry.expr.is_some();
     match kind {
         PolicyKindCfg::Freeze => {
-            if !packages.is_empty() || bounded || expression {
+            if !packages.is_empty() || bounded || expression || entry.file.is_some() {
                 return Err(policy_fail(
                     label,
-                    "a freeze gate takes only `start`/`end` (no `packages`/`min`/`max`/`expr`)",
+                    "a freeze gate takes only `start`/`end` (no `packages`/`min`/`max`/`expr`/`file`)",
                 ));
             }
             freeze_kind_of(entry, label)
         }
         PolicyKindCfg::Cel => {
-            if !packages.is_empty() || timed || bounded {
+            if !packages.is_empty() || timed || bounded || entry.file.is_some() {
                 return Err(policy_fail(
                     label,
                     "a cel gate takes only `expr` (no `packages`/`start`/`end`/`min`/`max`)",
@@ -843,7 +862,45 @@ fn policy_kind_of(
         PolicyKindCfg::MinBump | PolicyKindCfg::MaxBump | PolicyKindCfg::Hold => {
             selector_kind_of(entry, label, kind, packages)
         }
+        PolicyKindCfg::Codeowners => codeowners_kind_of(entry, label, packages),
     }
+}
+
+/// The `codeowners` gate (M12 step 3, ADR-0070): `packages` selects the
+/// releases to check, `file` optionally names the CODEOWNERS document.
+fn codeowners_kind_of(
+    entry: &crate::model::PolicyCfg,
+    label: &str,
+    packages: Vec<String>,
+) -> Result<halyard_core::policy::GateKind, ConfigError> {
+    if entry.start.is_some()
+        || entry.end.is_some()
+        || entry.min.is_some()
+        || entry.max.is_some()
+        || entry.expr.is_some()
+    {
+        return Err(policy_fail(
+            label,
+            "a codeowners gate takes only `packages` and `file`",
+        ));
+    }
+    if packages.is_empty() {
+        return Err(policy_fail(label, "`packages` must name at least one glob"));
+    }
+    let file = match entry.file.as_deref().map(str::trim) {
+        None => None,
+        Some("") => return Err(policy_fail(label, "`file` must not be empty")),
+        Some(path) => {
+            if path.starts_with('/') || path.split('/').any(|part| part == "..") {
+                return Err(policy_fail(
+                    label,
+                    "`file` must be a normalized repo-relative path",
+                ));
+            }
+            Some(path.to_owned())
+        }
+    };
+    Ok(halyard_core::policy::GateKind::Codeowners { packages, file })
 }
 
 /// The selector gates (`min-bump`, `max-bump`, `hold`): each rejects
@@ -864,7 +921,7 @@ fn selector_kind_of(
         BumpLevel::Major => Bump::Major,
     };
     let timed = entry.start.is_some() || entry.end.is_some();
-    let expression = entry.expr.is_some();
+    let expression = entry.expr.is_some() || entry.file.is_some();
     if timed || expression {
         let what = match kind {
             PolicyKindCfg::MinBump => "a min-bump gate takes only `packages` and `min`",

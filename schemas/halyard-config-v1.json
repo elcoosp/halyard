@@ -384,6 +384,13 @@
             "null"
           ]
         },
+        "file": {
+          "description": "The CODEOWNERS path (`codeowners`, M12 step 3, ADR-0070); the\nrepo's documented lookup order applies when it is omitted.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "id": {
           "description": "Stable gate id (required, unique across entries).",
           "type": [
@@ -400,7 +407,7 @@
               "type": "null"
             }
           ],
-          "description": "Gate kind: `freeze` | `min-bump` | `max-bump` | `hold` | `cel`."
+          "description": "Gate kind: `freeze` | `min-bump` | `max-bump` | `hold` | `cel` |\n`codeowners`."
         },
         "max": {
           "anyOf": [
@@ -467,6 +474,11 @@
         {
           "const": "cel",
           "description": "A CEL-subset boolean expression over the plan context.",
+          "type": "string"
+        },
+        {
+          "const": "codeowners",
+          "description": "Selected pending releases must have a CODEOWNER.",
           "type": "string"
         }
       ]

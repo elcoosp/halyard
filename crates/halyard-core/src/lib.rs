@@ -42,6 +42,8 @@
 //!   evaluation over the pending plan (M12 step 1, ADR-0068).
 //! * [`cel`] — the CEL-subset expression evaluator behind the `cel`
 //!   gate (M12 step 2, ADR-0069).
+//! * [`codeowners`] — the CODEOWNERS grammar subset behind the
+//!   `codeowners` gate (M12 step 3, ADR-0070).
 //! * [`tool_graph`] — the Turborepo/Nx/Bazel graph helpers: parse the
 //!   tools' emitted graphs and reconcile them against the workspace
 //!   graph (M10 step 3, ADR-0066).
@@ -57,6 +59,7 @@ pub mod canonical;
 pub mod cel;
 pub mod change_file;
 pub mod ci_selector;
+pub mod codeowners;
 pub mod discover;
 pub mod edit;
 pub mod glob;

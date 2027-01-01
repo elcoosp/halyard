@@ -70,6 +70,15 @@ pub enum GateKind {
         /// The expression text (validated at config resolve).
         expr: String,
     },
+    /// Every selected pending release's manifest path must be owned by
+    /// a CODEOWNERS rule (M12 step 3, ADR-0070).
+    Codeowners {
+        /// Package-name globs.
+        packages: Vec<String>,
+        /// The CODEOWNERS path the config names (default: the repo's
+        /// documented lookup order, resolved by the caller).
+        file: Option<String>,
+    },
 }
 
 impl GateKind {
@@ -81,6 +90,7 @@ impl GateKind {
             Self::MaxBump { .. } => "max-bump",
             Self::Hold { .. } => "hold",
             Self::Cel { .. } => "cel",
+            Self::Codeowners { .. } => "codeowners",
         }
     }
 
@@ -91,7 +101,8 @@ impl GateKind {
             Self::Freeze { .. } | Self::Cel { .. } => None,
             Self::MinBump { packages, .. }
             | Self::MaxBump { packages, .. }
-            | Self::Hold { packages } => Some(packages),
+            | Self::Hold { packages }
+            | Self::Codeowners { packages, .. } => Some(packages),
         }
     }
 }
@@ -125,9 +136,30 @@ pub struct PolicyReport {
     pub passed: bool,
 }
 
+/// Everything a gate evaluation reads — all values, no I/O: the
+/// workspace package names (`workspace_packages`, for fail-closed
+/// selector validation), the repo-relative manifest path of each
+/// package (`package_manifests`, the `codeowners` gate's subject), the
+/// pending plan's `releases`, the repository's CODEOWNERS text (when it
+/// has one) and the clock input `now_unix`.
+#[derive(Clone, Copy, Debug)]
+pub struct PolicyInputs<'a> {
+    /// Workspace package names.
+    pub workspace_packages: &'a [&'a str],
+    /// `(package name, repo-relative manifest path)` rows.
+    pub package_manifests: &'a [(&'a str, &'a str)],
+    /// The pending releases.
+    pub releases: &'a [PlanRelease],
+    /// The CODEOWNERS document text, when the repository carries one.
+    pub codeowners: Option<&'a str>,
+    /// The clock input (Unix seconds, UTC).
+    pub now_unix: u64,
+}
+
 /// Evaluates `gates` over the plan's `releases`, the workspace's
 /// `workspace_packages` (for fail-closed selector validation) at
-/// `now_unix`.
+/// `now_unix` — the selector/freeze/bump/cel view, without a CODEOWNERS
+/// document.
 ///
 /// The config layer (`halyard-config`) is what keeps a gate
 /// well-formed (`start < end`, non-empty selectors, non-vacuous bump
@@ -140,28 +172,43 @@ pub fn evaluate(
     releases: &[PlanRelease],
     now_unix: u64,
 ) -> PolicyReport {
+    evaluate_with(
+        gates,
+        &PolicyInputs {
+            workspace_packages,
+            package_manifests: &[],
+            releases,
+            codeowners: None,
+            now_unix,
+        },
+    )
+}
+
+/// Evaluates `gates` over every input the gates can read.
+#[must_use]
+pub fn evaluate_with(gates: &[PolicyGate], inputs: &PolicyInputs<'_>) -> PolicyReport {
     let verdicts: Vec<GateVerdict> = gates
         .iter()
-        .map(|gate| evaluate_one(gate, workspace_packages, releases, now_unix))
+        .map(|gate| evaluate_one(gate, inputs))
         .collect();
     PolicyReport {
-        now_unix,
+        now_unix: inputs.now_unix,
         passed: verdicts.iter().all(|verdict| verdict.passed),
         gates: verdicts,
     }
 }
 
 /// Evaluates one gate.
-fn evaluate_one(
-    gate: &PolicyGate,
-    workspace_packages: &[&str],
-    releases: &[PlanRelease],
-    now_unix: u64,
-) -> GateVerdict {
+fn evaluate_one(gate: &PolicyGate, inputs: &PolicyInputs<'_>) -> GateVerdict {
     let (passed, subjects, detail) = match &gate.kind {
-        GateKind::Freeze { start, end } => freeze_verdict(*start, *end, releases, now_unix),
-        GateKind::Cel { expr } => cel_verdict(expr, workspace_packages, releases, now_unix),
-        _ => selection_verdict(gate, workspace_packages, releases),
+        GateKind::Freeze { start, end } => {
+            freeze_verdict(*start, *end, inputs.releases, inputs.now_unix)
+        }
+        GateKind::Cel { expr } => cel_verdict(expr, inputs),
+        GateKind::Codeowners { packages, file } => {
+            codeowners_verdict(packages, file.as_deref(), inputs)
+        }
+        _ => selection_verdict(gate, inputs),
     };
     GateVerdict {
         id: gate.id.clone(),
@@ -215,13 +262,8 @@ fn freeze_verdict(
 /// The `cel` gate: a boolean expression over the plan context.
 /// Fail-closed: a non-boolean result, a syntax error or an evaluation
 /// error fails the gate with the reason in the detail.
-fn cel_verdict(
-    expr: &str,
-    workspace_packages: &[&str],
-    releases: &[PlanRelease],
-    now_unix: u64,
-) -> (bool, Vec<String>, String) {
-    let context = cel_context(workspace_packages, releases, now_unix);
+fn cel_verdict(expr: &str, inputs: &PolicyInputs<'_>) -> (bool, Vec<String>, String) {
+    let context = cel_context(inputs.workspace_packages, inputs.releases, inputs.now_unix);
     match crate::cel::evaluate(expr, &context) {
         Ok(crate::cel::Value::Bool(true)) => (
             true,
@@ -299,11 +341,7 @@ fn cel_context(
 /// The selector gates (`min-bump`, `max-bump`, `hold`): validate every
 /// pattern against the workspace fail-closed, then judge the selected
 /// releases.
-fn selection_verdict(
-    gate: &PolicyGate,
-    workspace_packages: &[&str],
-    releases: &[PlanRelease],
-) -> (bool, Vec<String>, String) {
+fn selection_verdict(gate: &PolicyGate, inputs: &PolicyInputs<'_>) -> (bool, Vec<String>, String) {
     let Some(patterns) = gate.kind.packages() else {
         return (true, Vec::new(), "no condition".to_owned());
     };
@@ -314,25 +352,14 @@ fn selection_verdict(
             "the gate selects no package (an empty `packages` list can never pass)".to_owned(),
         );
     }
-    if let Some(unmatched) = patterns.iter().find(|pattern| {
-        !workspace_packages
-            .iter()
-            .any(|name| crate::glob::matches_name(pattern, name))
-    }) {
+    if let Some(unmatched) = unmatched_pattern(patterns, inputs.workspace_packages) {
         return (
             false,
             Vec::new(),
             format!("package pattern {unmatched:?} matches no workspace package"),
         );
     }
-    let selected: Vec<&PlanRelease> = releases
-        .iter()
-        .filter(|release| {
-            patterns
-                .iter()
-                .any(|pattern| crate::glob::matches_name(pattern, &release.package))
-        })
-        .collect();
+    let selected = selected_releases(patterns, inputs.releases);
     match &gate.kind {
         GateKind::MinBump { min, .. } => bump_verdict(&selected, *min, &BumpOrder::AtLeast),
         GateKind::MaxBump { max, .. } => bump_verdict(&selected, *max, &BumpOrder::AtMost),
@@ -352,7 +379,7 @@ fn selection_verdict(
             );
             (false, subjects, detail)
         }
-        GateKind::Freeze { .. } | GateKind::Cel { .. } => {
+        GateKind::Freeze { .. } | GateKind::Cel { .. } | GateKind::Codeowners { .. } => {
             (true, Vec::new(), "no condition".to_owned())
         }
     }
@@ -364,6 +391,127 @@ enum BumpOrder {
     AtLeast,
     /// `max-bump`: releases at or below the bound pass; above fails.
     AtMost,
+}
+
+/// The fail-closed selector check every pattern-selecting gate runs:
+/// the first pattern matching no workspace package (`None` when every
+/// pattern selects something).
+fn unmatched_pattern<'a>(
+    patterns: &'a [String],
+    workspace_packages: &[&str],
+) -> Option<&'a String> {
+    if patterns.is_empty() {
+        return None;
+    }
+    patterns.iter().find(|pattern| {
+        !workspace_packages
+            .iter()
+            .any(|name| crate::glob::matches_name(pattern, name))
+    })
+}
+
+/// The selector gate's selected pending releases, in plan order.
+fn selected_releases<'a>(patterns: &[String], releases: &'a [PlanRelease]) -> Vec<&'a PlanRelease> {
+    releases
+        .iter()
+        .filter(|release| {
+            patterns
+                .iter()
+                .any(|pattern| crate::glob::matches_name(pattern, &release.package))
+        })
+        .collect()
+}
+
+/// The `codeowners` gate: every selected pending release's manifest
+/// path must resolve to a CODEOWNERS rule (last match wins). Missing
+/// document, unparseable document, an unowned path or an unknown
+/// manifest path all fail closed.
+fn codeowners_verdict(
+    patterns: &[String],
+    file: Option<&str>,
+    inputs: &PolicyInputs<'_>,
+) -> (bool, Vec<String>, String) {
+    if patterns.is_empty() {
+        return (
+            false,
+            Vec::new(),
+            "the gate selects no package (an empty `packages` list can never pass)".to_owned(),
+        );
+    }
+    if let Some(unmatched) = unmatched_pattern(patterns, inputs.workspace_packages) {
+        return (
+            false,
+            Vec::new(),
+            format!("package pattern {unmatched:?} matches no workspace package"),
+        );
+    }
+    let selected = selected_releases(patterns, inputs.releases);
+    if selected.is_empty() {
+        return (
+            true,
+            Vec::new(),
+            "no selected package is releasing".to_owned(),
+        );
+    }
+    let Some(text) = inputs.codeowners else {
+        let expected = file.map_or_else(
+            || "the documented lookup (.github/CODEOWNERS, CODEOWNERS, docs/CODEOWNERS)".to_owned(),
+            |path| format!("`{path}`"),
+        );
+        return (
+            false,
+            Vec::new(),
+            format!("no CODEOWNERS document was read — expected {expected}"),
+        );
+    };
+    let rules = match crate::codeowners::parse(text) {
+        Ok(rules) => rules,
+        Err(reason) => {
+            return (
+                false,
+                Vec::new(),
+                format!("the CODEOWNERS document does not parse: {reason}"),
+            );
+        }
+    };
+    let mut unowned: Vec<String> = Vec::new();
+    let mut subjects: Vec<String> = Vec::new();
+    for release in &selected {
+        let manifest = inputs
+            .package_manifests
+            .iter()
+            .find(|(name, _)| *name == release.package)
+            .map(|(_, path)| *path);
+        let Some(manifest) = manifest else {
+            unowned.push(format!("{} (no manifest path)", release.package));
+            subjects.push(release.package.clone());
+            continue;
+        };
+        if crate::codeowners::owner_of(&rules, manifest).is_none() {
+            unowned.push(format!("{} ({manifest})", release.package));
+            subjects.push(release.package.clone());
+        }
+    }
+    if unowned.is_empty() {
+        return (
+            true,
+            Vec::new(),
+            format!(
+                "{} pending release path(s) carry a CODEOWNER",
+                selected.len()
+            ),
+        );
+    }
+    subjects.sort_unstable();
+    (
+        false,
+        subjects,
+        format!(
+            "{} pending release path(s) have no CODEOWNER: {}",
+            unowned.len(),
+            unowned.join(", ")
+        ),
+    )
 }
 
 /// The `min-bump` / `max-bump` verdict over the selected releases.
@@ -867,6 +1015,79 @@ mod tests {
                 .first()
                 .is_some_and(|g| g.detail.contains("failed to evaluate")),
             "{broken:?}"
+        );
+    }
+
+    #[test]
+    fn a_codeowners_gate_requires_a_documented_owner_and_fails_closed() {
+        let release = |package: &str| PlanRelease {
+            package: package.to_owned(),
+            ecosystem: "cargo".to_owned(),
+            from: "1.0.0".to_owned(),
+            to: "1.1.0".to_owned(),
+            bump: Bump::Minor,
+            tag: format!("{package}-v1.1.0"),
+            reasons: Vec::new(),
+            changelog: None,
+            publish: None,
+        };
+        let gate = PolicyGate {
+            id: "owners".to_owned(),
+            kind: GateKind::Codeowners {
+                packages: vec!["core*".to_owned()],
+                file: None,
+            },
+        };
+        let names = ["core", "app"];
+        let manifests = [
+            ("core", "crates/core/Cargo.toml"),
+            ("app", "crates/app/Cargo.toml"),
+        ];
+        let releases = [release("core")];
+        let inputs = |codeowners: Option<&'static str>| PolicyInputs {
+            workspace_packages: &names,
+            package_manifests: &manifests,
+            releases: &releases,
+            codeowners,
+            now_unix: 0,
+        };
+        let owned = evaluate_with(
+            std::slice::from_ref(&gate),
+            &inputs(Some("* @default\n/crates/core/** @core-team\n")),
+        );
+        assert!(owned.passed, "{owned:?}");
+        let unowned = evaluate_with(
+            std::slice::from_ref(&gate),
+            &inputs(Some("/crates/app/** @app-team\n")),
+        );
+        assert!(!unowned.passed, "an unowned manifest fails the gate");
+        assert!(
+            unowned
+                .gates
+                .first()
+                .is_some_and(|g| g.detail.contains("no CODEOWNER")),
+            "{unowned:?}"
+        );
+        let missing = evaluate_with(std::slice::from_ref(&gate), &inputs(None));
+        assert!(
+            !missing.passed,
+            "a missing CODEOWNERS document fails closed"
+        );
+        let broken = evaluate_with(
+            std::slice::from_ref(&gate),
+            &inputs(Some("/crates/core/**\n")),
+        );
+        assert!(!broken.passed, "an ownerless rule fails closed");
+        let no_release = evaluate_with(
+            std::slice::from_ref(&gate),
+            &PolicyInputs {
+                releases: &[],
+                ..inputs(None)
+            },
+        );
+        assert!(
+            no_release.passed,
+            "nothing pending: the gate has nothing to own"
         );
     }
 }

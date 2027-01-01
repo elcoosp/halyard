@@ -310,3 +310,108 @@ fn a_cel_gate_evaluates_over_the_pending_plan() -> Result<(), BoxError> {
     );
     Ok(())
 }
+
+/// A tagged crate with a CODEOWNERS document committed before the tag
+/// (`None` = no document at all).
+fn build_owned_workspace(
+    label: &str,
+    config: &str,
+    codeowners: Option<&str>,
+) -> Result<GitFixture, BoxError> {
+    let dir = fixture_dir(label)?;
+    let mut fx = GitFixture::init_in(&dir)?;
+    fx.write("halyard.toml", config)?;
+    let mut files = vec![
+        (
+            "Cargo.toml".to_owned(),
+            "[package]\nname = \"solo\"\nversion = \"1.0.0\"\nedition = \"2021\"\n".to_owned(),
+        ),
+        (
+            "src/lib.rs".to_owned(),
+            "pub const C: usize = 1;\n".to_owned(),
+        ),
+    ];
+    if let Some(document) = codeowners {
+        files.push((".github/CODEOWNERS".to_owned(), document.to_owned()));
+    }
+    fx.commit_with(&CommitSpec::files(files, "chore: scaffold the crate"))?;
+    fx.tag_annotated("v1.0.0", "solo v1.0.0")?;
+    Ok(fx)
+}
+
+#[test]
+fn a_codeowners_gate_passes_when_the_manifest_is_owned() -> Result<(), BoxError> {
+    let mut fx = build_owned_workspace(
+        "codeowners-owned",
+        "[[policy]]\nid = \"owners\"\nkind = \"codeowners\"\npackages = [\"solo\"]\n",
+        Some("*.toml @root-team\n"),
+    )?;
+    pending_feat(&mut fx)?;
+    let (code, text) = halyard(fx.root(), &["check", "--gates"])?;
+    assert_eq!(code, 0, "an owned manifest passes the gate: {text}");
+    assert!(
+        text.contains("pass codeowners `owners`"),
+        "the human row names the codeowners gate: {text}"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_codeowners_gate_fails_an_unowned_manifest() -> Result<(), BoxError> {
+    let mut fx = build_owned_workspace(
+        "codeowners-unowned",
+        "[[policy]]\nid = \"owners\"\nkind = \"codeowners\"\npackages = [\"solo\"]\n",
+        Some("/docs/ @docs-team\n"),
+    )?;
+    pending_feat(&mut fx)?;
+    let (code, text) = halyard(fx.root(), &["check", "--gates", "--format", "json"])?;
+    assert_eq!(code, 1, "an unowned manifest fails the gate: {text}");
+    assert!(
+        text.contains("\"kind\": \"codeowners\""),
+        "the kind rides the report: {text}"
+    );
+    assert!(
+        text.contains("no CODEOWNER"),
+        "the detail names the uncovered path: {text}"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_codeowners_gate_without_a_document_fails_closed() -> Result<(), BoxError> {
+    let mut fx = build_owned_workspace(
+        "codeowners-missing",
+        "[[policy]]\nid = \"owners\"\nkind = \"codeowners\"\npackages = [\"solo\"]\n",
+        None,
+    )?;
+    pending_feat(&mut fx)?;
+    let (code, text) = halyard(fx.root(), &["check", "--gates"])?;
+    assert_eq!(
+        code, 1,
+        "no CODEOWNERS document: the gate fails closed: {text}"
+    );
+    assert!(
+        text.contains("no CODEOWNERS document"),
+        "the detail says what is missing: {text}"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_codeowners_gate_reads_the_named_file() -> Result<(), BoxError> {
+    let mut fx = build_owned_workspace(
+        "codeowners-named",
+        "[[policy]]\nid = \"owners\"\nkind = \"codeowners\"\npackages = [\"solo\"]\nfile = \"OWNERS\"\n",
+        None,
+    )?;
+    fx.write("OWNERS", "Cargo.toml @root-team\n")?;
+    fx.stage_all()?;
+    fx.commit("chore: configure the owners")?;
+    pending_feat(&mut fx)?;
+    let (code, text) = halyard(fx.root(), &["check", "--gates", "--format", "json"])?;
+    assert_eq!(
+        code, 0,
+        "the named CODEOWNERS path is read (the manifest is listed there): {text}"
+    );
+    Ok(())
+}

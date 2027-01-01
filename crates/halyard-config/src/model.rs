@@ -58,7 +58,8 @@ pub struct PolicyCfg {
     /// Stable gate id (required, unique across entries).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub id: Option<String>,
-    /// Gate kind: `freeze` | `min-bump` | `max-bump` | `hold` | `cel`.
+    /// Gate kind: `freeze` | `min-bump` | `max-bump` | `hold` | `cel` |
+    /// `codeowners`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kind: Option<PolicyKindCfg>,
     /// Freeze window start, RFC 3339 UTC (`YYYY-MM-DDTHH:MM:SSZ`).
@@ -79,6 +80,10 @@ pub struct PolicyCfg {
     /// The boolean expression (`cel`, M12 step 2, ADR-0069).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expr: Option<String>,
+    /// The CODEOWNERS path (`codeowners`, M12 step 3, ADR-0070); the
+    /// repo's documented lookup order applies when it is omitted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file: Option<String>,
 }
 
 /// The `[[policy]] kind` values (kebab-case in the config).
@@ -96,6 +101,8 @@ pub enum PolicyKindCfg {
     Hold,
     /// A CEL-subset boolean expression over the plan context.
     Cel,
+    /// Selected pending releases must have a CODEOWNER.
+    Codeowners,
 }
 
 /// `[repo]` section.
