@@ -318,6 +318,59 @@ pub fn parse_comment_list(body: &str) -> Result<Vec<RestComment>, ForgeError> {
         .map_err(|error| ForgeError::transport(format!("unparseable comment list body: {error}")))
 }
 
+/// One check run as the GitHub check-runs API reports it.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Deserialize)]
+pub struct RestCheckRun {
+    /// The check's name.
+    #[serde(default)]
+    pub name: String,
+    /// The run's status (`queued`, `in_progress`, `completed`).
+    #[serde(default)]
+    pub status: Option<String>,
+    /// The conclusion once completed (`success`, `failure`, …); `null`
+    /// while the run has not concluded.
+    #[serde(default)]
+    pub conclusion: Option<String>,
+}
+
+/// The check-runs list response.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Deserialize)]
+pub struct RestCheckRuns {
+    /// The reported runs.
+    #[serde(default)]
+    pub check_runs: Vec<RestCheckRun>,
+}
+
+/// Parses a check-runs list body (`GET
+/// /repos/{owner}/{repo}/commits/{ref}/check-runs`).
+///
+/// # Errors
+///
+/// [`ForgeError::Transport`] when the body is not the documented JSON
+/// object.
+pub fn parse_check_runs(body: &str) -> Result<RestCheckRuns, ForgeError> {
+    serde_json::from_str(body)
+        .map_err(|error| ForgeError::transport(format!("unparseable check-runs body: {error}")))
+}
+
+/// The gate-facing rows of a check-runs response: each run's name and
+/// its conclusion, with a not-yet-concluded run reported as `pending`.
+#[must_use]
+pub fn check_results(runs: &RestCheckRuns) -> Vec<halyard_core::checks::CheckResult> {
+    runs.check_runs
+        .iter()
+        .map(|run| {
+            let conclusion = run
+                .conclusion
+                .as_deref()
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+                .unwrap_or("pending");
+            halyard_core::checks::CheckResult::new(run.name.trim(), conclusion)
+        })
+        .collect()
+}
+
 /// Parses a created/updated comment body.
 ///
 /// # Errors
@@ -499,7 +552,38 @@ pub fn encode_path_segment(segment: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{encode_path_segment, error_codes, server_message};
+    use super::{
+        check_results, encode_path_segment, error_codes, parse_check_runs, server_message,
+    };
+
+    #[test]
+    fn check_runs_parse_and_pending_runs_read_as_pending() {
+        let runs = parse_check_runs(
+            r#"{"total_count":3,"check_runs":[
+                {"name":"test","status":"completed","conclusion":"success"},
+                {"name":"clippy","status":"completed","conclusion":"failure"},
+                {"name":"deploy","status":"in_progress","conclusion":null}]}"#,
+        )
+        .expect("the documented shape parses");
+        let results = check_results(&runs);
+        assert_eq!(
+            results
+                .iter()
+                .map(|row| (row.name.as_str(), row.conclusion.as_str()))
+                .collect::<Vec<_>>(),
+            vec![
+                ("test", "success"),
+                ("clippy", "failure"),
+                ("deploy", "pending"),
+            ],
+            "a null conclusion reads as pending"
+        );
+        assert!(parse_check_runs("not json").is_err());
+        assert_eq!(
+            check_results(&parse_check_runs(r#"{"check_runs":[]}"#).expect("empty parses")).len(),
+            0
+        );
+    }
 
     #[test]
     fn segments_keep_the_unreserved_set() {

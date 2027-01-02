@@ -201,6 +201,30 @@ pub trait Forge: Send + Sync {
         Err(ForgeError::unsupported(std::any::type_name::<Self>()))
     }
 
+    /// The check runs the forge reports for `reference` (a commit SHA,
+    /// branch or tag): the `required-checks` gate's input when the
+    /// state is fetched live rather than read from a file (M12 step 5,
+    /// ADR-0072). Each row is a [`halyard_core::checks::CheckResult`]
+    /// — the check's name and its conclusion (`pending` while a run has
+    /// not concluded).
+    ///
+    /// The trait default is the documented honest decline
+    /// ([`ForgeError::Unsupported`], `E-FORGE-UNSUPPORTED`), mirroring
+    /// [`Forge::close_pr`] and [`Forge::upsert_pr_comment`]: forges
+    /// without a check-run endpoint name themselves instead of guessing.
+    ///
+    /// # Errors
+    ///
+    /// [`ForgeError::Unsupported`] by default; adapter-specific failures
+    /// otherwise.
+    fn check_runs(
+        &self,
+        reference: &str,
+    ) -> Result<Vec<halyard_core::checks::CheckResult>, ForgeError> {
+        let _ = reference;
+        Err(ForgeError::unsupported(std::any::type_name::<Self>()))
+    }
+
     /// The adapter's API budget snapshot (§11.5 end-of-run usage
     /// summary). A read — real adapters fill from response headers.
     fn rate_limit(&self) -> RateInfo;

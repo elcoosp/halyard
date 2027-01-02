@@ -20,10 +20,10 @@
 //! other spelling — `failure`, `pending`, `skipped`, an unknown value —
 //! is not a success.
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 /// One reported check.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CheckResult {
     /// The check's name, as the CI reports it.
     pub name: String,
@@ -33,7 +33,7 @@ pub struct CheckResult {
 }
 
 /// A parsed checks report.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CheckReport {
     /// The document's schema tag (informational; any value parses).
     #[serde(default)]
@@ -45,6 +45,30 @@ pub struct CheckReport {
 
 /// The schema tag this parser reads.
 pub const SCHEMA: &str = "halyard-checks/v1";
+
+impl CheckResult {
+    /// One reported check row.
+    #[must_use]
+    pub fn new(name: &str, conclusion: &str) -> Self {
+        Self {
+            name: name.to_owned(),
+            conclusion: conclusion.to_owned(),
+        }
+    }
+}
+
+/// Renders a `halyard-checks/v1` document for `checks` (the shape the
+/// `--checks-file` input reads — a fetch from the forge lands here so
+/// the gate still consumes one documented value).
+#[must_use]
+pub fn render(checks: &[CheckResult]) -> String {
+    let report = CheckReport {
+        schema: Some(SCHEMA.to_owned()),
+        checks: checks.to_vec(),
+    };
+    serde_json::to_string(&report)
+        .unwrap_or_else(|_| format!("{{\"schema\":\"{SCHEMA}\",\"checks\":[]}}"))
+}
 
 /// Parses a checks report. Fail-closed: a document that is not the
 /// documented shape, or that declares another schema tag, is an error
@@ -121,6 +145,16 @@ mod tests {
                 {"name":"test","conclusion":"failure"}]}"#,
         )
         .expect("parses");
+        let rendered = render(&[
+            CheckResult::new("test", "success"),
+            CheckResult::new("clippy", "failure"),
+        ]);
+        let reparsed = parse(&rendered).expect("the rendered document parses");
+        assert_eq!(reparsed.checks.len(), 2);
+        assert_eq!(
+            find(&reparsed, "clippy").map(|check| check.conclusion.as_str()),
+            Some("failure")
+        );
         assert_eq!(
             rows_named(&rows, "test").len(),
             2,

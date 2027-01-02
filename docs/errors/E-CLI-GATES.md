@@ -18,7 +18,10 @@ cannot be read for the freeze windows.
   place a freeze window);
 - `--checks-file` names a path that cannot be read (a missing file, a
   directory, a permission refusal) — the report must be a readable
-  `halyard-checks/v1` document.
+  `halyard-checks/v1` document;
+- `--checks-from-forge` was given without live forge credentials (or the
+  forge refused the check-runs query) — the fetch is live-only and
+  declines instead of pretending.
 
 ## Fix
 
@@ -31,4 +34,5 @@ Add at least one `[[policy]]` gate to `halyard.toml` (see
 ```bash
 halyard check --gates
 halyard check --gates --checks-file checks.json
+halyard check --gates --checks-from-forge
 ```

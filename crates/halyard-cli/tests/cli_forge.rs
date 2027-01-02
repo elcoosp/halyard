@@ -428,6 +428,131 @@ fn forge_smoke_surfaces_the_auth_failure() -> Result<(), BoxError> {
 /// names the opened PR. The git remote is GitHub-shaped so the slug
 /// resolution succeeds; the loopback API base keeps the exchange
 /// hermetic.
+/// M12 step 5 (ADR-0072): `check --gates --checks-from-forge` fetches
+/// the check runs from the forge for the head under review and feeds
+/// them to the `required-checks` gate — a passing run passes, a failing
+/// conclusion fails the gate.
+#[test]
+fn check_gates_fetches_check_runs_from_the_forge() -> Result<(), BoxError> {
+    let mut fx = build_workspace("gates-forge")?;
+    fx.tag_annotated("v0.1.0", "solo v0.1.0")?;
+    fx.commit_with(&CommitSpec::files(
+        vec![(
+            "src/lib.rs".to_owned(),
+            "pub const C: usize = 2;\n".to_owned(),
+        )],
+        "feat: extend the crate surface",
+    ))?;
+    fx.write(
+        "halyard.toml",
+        "[[policy]]\nid = \"ci\"\nkind = \"required-checks\"\nchecks = [\"test\", \"clippy\"]\n",
+    )?;
+    fx.stage_all()?;
+    fx.commit("chore: configure the required checks")?;
+    fx.run_git(&[
+        "remote",
+        "add",
+        "origin",
+        "https://github.com/octo/halyard-demo.git",
+    ])?;
+    probe_offline_origin(&mut fx)?;
+    let passing = serde_json::json!({
+        "total_count": 2,
+        "check_runs": [
+            {"name": "test", "status": "completed", "conclusion": "success"},
+            {"name": "clippy", "status": "completed", "conclusion": "success"},
+        ],
+    })
+    .to_string();
+    let (forge, api, server) = FakeForge::new(vec![(200, passing)])?;
+    let (code, out) = halyard_with_env(
+        fx.root(),
+        &[
+            "check",
+            "--gates",
+            "--checks-from-forge",
+            "--format",
+            "json",
+        ],
+        &[
+            ("GITHUB_API_URL", &api),
+            ("HALYARD_FORGE_TOKEN", "smoke-token"),
+        ],
+    )?;
+    server.join().expect("the fake forge served the probe");
+    assert_eq!(code, 0, "the fetched checks all succeeded: {out}");
+    assert!(
+        out.contains("\"passed\": true"),
+        "the gate report is a pass: {out}"
+    );
+    let requests = forge.received();
+    assert_eq!(requests.len(), 1, "one check-runs probe: {requests:?}");
+    assert!(
+        field(requests.first().unwrap_or(&serde_json::Value::Null), "path").contains("/commits/")
+            && field(requests.first().unwrap_or(&serde_json::Value::Null), "path")
+                .contains("/check-runs"),
+        "the probe hits the documented check-runs path: {requests:?}"
+    );
+
+    let failing = serde_json::json!({
+        "total_count": 2,
+        "check_runs": [
+            {"name": "test", "status": "completed", "conclusion": "success"},
+            {"name": "clippy", "status": "completed", "conclusion": "failure"},
+        ],
+    })
+    .to_string();
+    let (_forge, api, server) = FakeForge::new(vec![(200, failing)])?;
+    let (code, out) = halyard_with_env(
+        fx.root(),
+        &["check", "--gates", "--checks-from-forge"],
+        &[
+            ("GITHUB_API_URL", &api),
+            ("HALYARD_FORGE_TOKEN", "smoke-token"),
+        ],
+    )?;
+    server.join().expect("the fake forge served the probe");
+    assert_eq!(code, 1, "a failing fetched check fails the gate: {out}");
+    assert!(
+        out.contains("clippy (failure)"),
+        "the failing check is named: {out}"
+    );
+    Ok(())
+}
+
+#[test]
+fn check_gates_from_forge_without_credentials_declines() -> Result<(), BoxError> {
+    let mut fx = build_workspace("gates-forge-no-creds")?;
+    fx.tag_annotated("v0.1.0", "solo v0.1.0")?;
+    fx.commit_with(&CommitSpec::files(
+        vec![(
+            "src/lib.rs".to_owned(),
+            "pub const C: usize = 2;\n".to_owned(),
+        )],
+        "feat: extend the crate surface",
+    ))?;
+    fx.write(
+        "halyard.toml",
+        "[[policy]]\nid = \"ci\"\nkind = \"required-checks\"\nchecks = [\"test\"]\n",
+    )?;
+    fx.stage_all()?;
+    fx.commit("chore: configure the required checks")?;
+    let (code, out) = halyard_with_env(
+        fx.root(),
+        &["check", "--gates", "--checks-from-forge"],
+        &[("GITHUB_TOKEN", ""), ("HALYARD_FORGE_TOKEN", "")],
+    )?;
+    assert_eq!(
+        code, 1,
+        "the live fetch declines without credentials: {out}"
+    );
+    assert!(
+        out.contains("needs live forge credentials"),
+        "the decline says what the mode needs: {out}"
+    );
+    Ok(())
+}
+
 #[test]
 fn pr_live_opens_the_release_pr_over_loopback() -> Result<(), BoxError> {
     let mut fx = build_workspace("pr-live")?;

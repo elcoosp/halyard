@@ -676,6 +676,38 @@ impl<T: HttpTransport> Forge for GitHubRestForge<T> {
         })
     }
 
+    fn check_runs(
+        &self,
+        reference: &str,
+    ) -> Result<Vec<halyard_core::checks::CheckResult>, ForgeError> {
+        // The list's page size (the GitHub check-runs API caps at 100).
+        const PAGE: usize = 100;
+        let mut state = self.state();
+        let reference = reference.trim();
+        if reference.is_empty() {
+            return Err(ForgeError::request(
+                "the check-runs probe needs a commit, branch or tag reference",
+            ));
+        }
+        let path = format!(
+            "{}/commits/{reference}/check-runs?per_page={PAGE}",
+            self.endpoint.repo_prefix()
+        );
+        let headers = self.headers(&mut state)?;
+        let request = HttpRequest {
+            method: "GET",
+            url: self.endpoint.url(&path),
+            headers,
+            body: None,
+        };
+        let response = self.call(&mut state, "GET", request)?;
+        if !(200..300).contains(&response.status) {
+            return Err(Self::map_status(&response, "the check-runs probe"));
+        }
+        let runs = wire::parse_check_runs(&response.body)?;
+        Ok(wire::check_results(&runs))
+    }
+
     fn upsert_pr_comment(&self, spec: &CommentSpec) -> Result<PrComment, ForgeError> {
         // The scan's page size (the GitHub comment list caps at 100).
         const PAGE: usize = 100;

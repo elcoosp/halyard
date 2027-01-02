@@ -306,8 +306,18 @@ enum Command {
         /// `required-checks` gates judge (M12 step 4, ADR-0071); the
         /// report is a value the gate reads, so a missing or unreadable
         /// report fails closed.
-        #[arg(long, value_name = "PATH", requires = "gates")]
+        #[arg(
+            long,
+            value_name = "PATH",
+            requires = "gates",
+            conflicts_with = "checks_from_forge"
+        )]
         checks_file: Option<std::path::PathBuf>,
+        /// Fetch the check runs from the forge for the head under review
+        /// (M12 step 5, ADR-0072) instead of reading a file: live-only,
+        /// the decline names the missing credential.
+        #[arg(long, requires = "gates")]
+        checks_from_forge: bool,
     },
     /// The affected-package selector (§16.3, M10 step 1, ADR-0032): the
     /// packages a change touches — directly (pending commits since the
@@ -832,24 +842,7 @@ fn run(cli: &Cli, profiler: &mut Profiler) -> Result<ExitCode, CliError> {
             cmd_explain(cli, profiler, package)?;
             Ok(ExitCode::SUCCESS)
         }
-        Command::Check {
-            pr_title,
-            commits,
-            comment,
-            exit_code,
-            gates,
-            checks_file,
-        } => cmd_check(
-            cli,
-            profiler,
-            pr_title.as_deref(),
-            CheckFlags {
-                mode: CheckMode::of(*commits, *gates),
-                comment: *comment,
-                exit_code: *exit_code,
-            },
-            checks_file.as_deref(),
-        ),
+        Command::Check { .. } => cmd_check_command(cli, profiler),
         Command::Status => {
             cmd_status(cli, profiler)?;
             Ok(ExitCode::SUCCESS)
@@ -4366,6 +4359,36 @@ struct CheckFlags {
     comment: bool,
     /// `--exit-code`: exit 3 when a release is pending.
     exit_code: bool,
+    /// `--checks-from-forge`: fetch the check runs from the forge.
+    checks_from_forge: bool,
+}
+
+/// Unpacks the `check` flags from the parsed command and runs it.
+fn cmd_check_command(cli: &Cli, profiler: &mut Profiler) -> Result<ExitCode, CliError> {
+    let Command::Check {
+        pr_title,
+        commits,
+        comment,
+        exit_code,
+        gates,
+        checks_file,
+        checks_from_forge,
+    } = &cli.command
+    else {
+        return Ok(ExitCode::SUCCESS);
+    };
+    cmd_check(
+        cli,
+        profiler,
+        pr_title.as_deref(),
+        CheckFlags {
+            mode: CheckMode::of(*commits, *gates),
+            comment: *comment,
+            exit_code: *exit_code,
+            checks_from_forge: *checks_from_forge,
+        },
+        checks_file.as_deref(),
+    )
 }
 
 fn cmd_check(
@@ -4389,7 +4412,7 @@ fn cmd_check(
     let pending = !plan.releases.is_empty();
     let plan_config: PlanConfig = context.config.plan_config();
     if matches!(flags.mode, CheckMode::Gates) {
-        return render_policy_gates(cli, &context, &plan, checks_file);
+        return render_policy_gates(cli, &context, &plan, checks_file, flags.checks_from_forge);
     }
     if matches!(flags.mode, CheckMode::Commits) {
         let rows = check::pending_commit_rows(
@@ -4449,6 +4472,7 @@ fn render_policy_gates(
     context: &Context,
     plan: &halyard_core::Plan,
     checks_file: Option<&std::path::Path>,
+    checks_from_forge: bool,
 ) -> Result<ExitCode, CliError> {
     if context.config.policy_gates.is_empty() {
         return Err(CliError::new(
@@ -4475,20 +4499,24 @@ fn render_policy_gates(
         })
         .collect();
     let codeowners = read_codeowners(&context.config.policy_gates);
-    let checks = checks_file
-        .map(|path| {
-            std::fs::read_to_string(path).map_err(|error| {
-                CliError::new(
-                    "E-CLI-GATES",
-                    format!(
-                        "cannot read the checks report {}: {error} — pass a readable \
+    let checks = if checks_from_forge {
+        Some(fetch_check_runs()?)
+    } else {
+        checks_file
+            .map(|path| {
+                std::fs::read_to_string(path).map_err(|error| {
+                    CliError::new(
+                        "E-CLI-GATES",
+                        format!(
+                            "cannot read the checks report {}: {error} — pass a readable \
                          halyard-checks/v1 document (E-CLI-GATES)",
-                        path.display()
-                    ),
-                )
+                            path.display()
+                        ),
+                    )
+                })
             })
-        })
-        .transpose()?;
+            .transpose()?
+    };
     let now_unix = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_err(|error| {
@@ -4519,6 +4547,34 @@ fn render_policy_gates(
     } else {
         ExitCode::from(1)
     })
+}
+
+/// Fetches the forge's check runs for the head under review (M12 step
+/// 5, ADR-0072) and renders them as the `halyard-checks/v1` document the
+/// `required-checks` gate reads. Live-only: without credentials the
+/// decline names the missing env (never a pretended fetch).
+fn fetch_check_runs() -> Result<String, CliError> {
+    let env = forge_credentials().map_err(|error| {
+        CliError::new(
+            "E-CLI-GATES",
+            format!(
+                "`check --gates --checks-from-forge` queries the forge's check runs, which \
+                 needs live forge credentials — {error}; configure the GitHub App env or \
+                 export GITHUB_TOKEN (or HALYARD_FORGE_TOKEN) and re-run `halyard doctor` \
+                 to verify"
+            ),
+        )
+    })?;
+    let inner: Box<dyn halyard_forge::Forge> = live_forge(env);
+    let (clock, sleeper) = halyard_forge::governor::system_time();
+    let governor =
+        halyard_forge::Governor::new(inner.as_ref(), governor_policy_from_env()?, clock, sleeper);
+    let forge: &dyn halyard_forge::Forge = &governor;
+    let head = comment_head_branch()?;
+    let runs = forge
+        .check_runs(&head)
+        .map_err(|error| CliError::new(error.code(), error.to_string()))?;
+    Ok(halyard_core::checks::render(&runs))
 }
 
 /// Reads the repository's CODEOWNERS document for the `codeowners`

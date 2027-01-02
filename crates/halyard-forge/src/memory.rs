@@ -78,6 +78,7 @@ struct Inner {
     next_pr_number: u64,
     releases: Vec<Release>,
     comments: Vec<StoredComment>,
+    checks: Vec<halyard_core::checks::CheckResult>,
     commits: Vec<RecordedCommit>,
     next_commit: u64,
     calls: Vec<CallRecord>,
@@ -102,6 +103,12 @@ impl MemoryForge {
         Self {
             inner: Mutex::new(Inner::default()),
         }
+    }
+
+    /// Seeds the check runs the forge reports (the `check_runs` seam,
+    /// ADR-0072).
+    pub fn set_check_runs(&self, checks: Vec<halyard_core::checks::CheckResult>) {
+        self.state().checks = checks;
     }
 
     /// Arms (`Some`) or disarms (`None`) the failpoint: while armed, every
@@ -340,6 +347,18 @@ impl Forge for MemoryForge {
             url: url.clone(),
         });
         Ok(PrComment { url, created: true })
+    }
+
+    fn check_runs(
+        &self,
+        reference: &str,
+    ) -> Result<Vec<halyard_core::checks::CheckResult>, ForgeError> {
+        let mut state = self.state();
+        Self::record(&mut state, "check_runs", reference);
+        if let Some(failure) = state.failure.clone() {
+            return Err(failure);
+        }
+        Ok(state.checks.clone())
     }
 
     fn rate_limit(&self) -> RateInfo {

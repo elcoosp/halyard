@@ -460,7 +460,14 @@ closed:
 
 ```bash
 halyard check --gates --checks-file checks.json
+halyard check --gates --checks-from-forge   # fetch the check runs live (M12 step 5, ADR-0072)
 ```
+
+`--checks-from-forge` queries the forge's check-runs endpoint for the
+head under review (`GITHUB_HEAD_REF`, else the checked-out branch) and
+renders the runs as the same `halyard-checks/v1` document; it needs live
+forge credentials (the decline names the env) and conflicts with
+`--checks-file`.
 
 Each gate reports a verdict with its subjects in the human,
 `halyard-policy/v1` JSON and GHA formats; a selector matching no

@@ -410,3 +410,23 @@ fn forge_is_object_safe_and_send_sync() {
     let dyn_forge: Box<dyn Forge> = Box::new(MemoryForge::new());
     let _ = dyn_forge.rate_limit();
 }
+
+#[test]
+fn the_memory_forge_reports_the_seeded_check_runs() {
+    let forge = halyard_forge::MemoryForge::new();
+    assert!(
+        forge
+            .check_runs("main")
+            .expect("the default is empty")
+            .is_empty(),
+        "no seeded runs: an empty list"
+    );
+    forge.set_check_runs(vec![halyard_core::checks::CheckResult::new(
+        "test", "success",
+    )]);
+    let runs = forge.check_runs("main").expect("the seeded runs come back");
+    assert_eq!(runs.len(), 1);
+    assert_eq!(runs.first().map(|row| row.name.as_str()), Some("test"));
+    forge.set_failure(Some(halyard_forge::ForgeError::transport("down")));
+    assert!(forge.check_runs("main").is_err(), "the failpoint covers it");
+}

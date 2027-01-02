@@ -4400,3 +4400,25 @@ Status values: `not started` / `partial` / `done` / `blocked`.
 - **Still open, recorded.** Fetching check state from the forge, the
   approval state and the vulnerability scan stay the network-bound M12
   items.
+
+### 2027-01-02 — M12 step 5: forge check-runs seam behind the required-checks gate (ADR-0072)
+
+- **The seam.** `Forge::check_runs(reference)` returns
+  `Vec<halyard_core::checks::CheckResult>` (name + conclusion, `pending`
+  while a run has not concluded); the trait default is the documented
+  honest decline (`E-FORGE-UNSUPPORTED`). The GitHub adapter reads
+  `GET /repos/{owner}/{repo}/commits/{ref}/check-runs?per_page=100`
+  (null conclusion → `pending`), the governor forwards the call, and
+  `MemoryForge::set_check_runs` seeds it for offline tests.
+- **The CLI.** `halyard check --gates --checks-from-forge` fetches the
+  head's check runs (the `--comment` head selection), renders them as a
+  `halyard-checks/v1` document (`halyard_core::checks::render`) and
+  hands the text to the gate, so the engine still consumes one
+  documented value. Conflicts with `--checks-file`; without credentials
+  the decline names the env (`E-CLI-GATES`).
+- **Tests.** 1 wire parse test (null conclusion → pending), 1 memory
+  forge seam test, 2 CLI e2e over the loopback mock forge (passing and
+  failing fetched checks, plus the credential decline).
+- **Recorded limit.** One page of 100 check runs (pagination open); the
+  approval state and the vulnerability scan stay the network-bound M12
+  items.
