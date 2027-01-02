@@ -19,9 +19,10 @@ cannot be read for the freeze windows.
 - `--checks-file` names a path that cannot be read (a missing file, a
   directory, a permission refusal) — the report must be a readable
   `halyard-checks/v1` document;
-- `--checks-from-forge` was given without live forge credentials (or the
-  forge refused the check-runs query) — the fetch is live-only and
-  declines instead of pretending.
+- `--checks-from-forge` was given without live forge credentials — the
+  fetch is live-only and declines instead of pretending. (A forge that
+  refuses the query reports its own `E-FORGE-*` code instead: `404` is
+  `E-FORGE-AUTH`, a transport failure `E-FORGE-TRANSPORT`.)
 
 ## Fix
 

@@ -25,8 +25,10 @@ through a seam, never straight into a pure engine (I5).
   check-run endpoint name themselves.
 - **The GitHub adapter implements it** against the documented REST
   endpoint `GET /repos/{owner}/{repo}/commits/{ref}/check-runs`
-  (`per_page=100`), parsing `check_runs[].name` / `.conclusion` (a null
-  conclusion — queued or in progress — reads as `pending`). The
+  (`per_page=100`, the reference percent-encoded as one path segment so
+  a branch carrying `#`, `%` or `/` still addresses the route), parsing
+  `check_runs[].name` / `.conclusion` (a null conclusion — queued or in
+  progress — reads as `pending`). The
   governor forwards the call (paced, budgeted like every other read).
 - **The memory forge reports seeded check runs**
   (`MemoryForge::set_check_runs`), so the seam is testable without the
@@ -39,7 +41,8 @@ through a seam, never straight into a pure engine (I5).
   (`halyard_core::checks::render`) and hands that text to the gate —
   the engine still consumes one documented value. It conflicts with
   `--checks-file`. Without forge credentials the command declines
-  `E-CLI-GATES` naming the env (never a pretended fetch).
+  `E-CLI-GATES` naming the env (never a pretended fetch); a forge that
+  refuses the query keeps its own `E-FORGE-*` code (`404` → `E-FORGE-AUTH`).
 - **Not implemented**: the approval state (who approved, from the PR
   reviews), the vulnerability scan, and check-runs for the non-GitHub
   adapters (their trait default declines honestly).

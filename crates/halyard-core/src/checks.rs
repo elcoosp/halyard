@@ -149,6 +149,10 @@ mod tests {
             CheckResult::new("test", "success"),
             CheckResult::new("clippy", "failure"),
         ]);
+        assert!(
+            rendered.contains("\"schema\":\"halyard-checks/v1\""),
+            "the rendered document carries the schema tag: {rendered}"
+        );
         let reparsed = parse(&rendered).expect("the rendered document parses");
         assert_eq!(reparsed.checks.len(), 2);
         assert_eq!(

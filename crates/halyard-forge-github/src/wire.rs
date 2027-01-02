@@ -321,9 +321,9 @@ pub fn parse_comment_list(body: &str) -> Result<Vec<RestComment>, ForgeError> {
 /// One check run as the GitHub check-runs API reports it.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Deserialize)]
 pub struct RestCheckRun {
-    /// The check's name.
+    /// The check's name (`null` in a malformed response reads as empty).
     #[serde(default)]
-    pub name: String,
+    pub name: Option<String>,
     /// The run's status (`queued`, `in_progress`, `completed`).
     #[serde(default)]
     pub status: Option<String>,
@@ -366,7 +366,10 @@ pub fn check_results(runs: &RestCheckRuns) -> Vec<halyard_core::checks::CheckRes
                 .map(str::trim)
                 .filter(|value| !value.is_empty())
                 .unwrap_or("pending");
-            halyard_core::checks::CheckResult::new(run.name.trim(), conclusion)
+            halyard_core::checks::CheckResult::new(
+                run.name.as_deref().unwrap_or_default().trim(),
+                conclusion,
+            )
         })
         .collect()
 }
@@ -579,6 +582,11 @@ mod tests {
             "a null conclusion reads as pending"
         );
         assert!(parse_check_runs("not json").is_err());
+        let null_name = parse_check_runs(
+            r#"{"check_runs":[{"name":null,"status":"completed","conclusion":"success"}]}"#,
+        )
+        .expect("a null name does not kill the response");
+        assert_eq!(check_results(&null_name).len(), 1);
         assert_eq!(
             check_results(&parse_check_runs(r#"{"check_runs":[]}"#).expect("empty parses")).len(),
             0

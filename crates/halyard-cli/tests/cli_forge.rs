@@ -428,13 +428,11 @@ fn forge_smoke_surfaces_the_auth_failure() -> Result<(), BoxError> {
 /// names the opened PR. The git remote is GitHub-shaped so the slug
 /// resolution succeeds; the loopback API base keeps the exchange
 /// hermetic.
-/// M12 step 5 (ADR-0072): `check --gates --checks-from-forge` fetches
-/// the check runs from the forge for the head under review and feeds
-/// them to the `required-checks` gate — a passing run passes, a failing
-/// conclusion fails the gate.
-#[test]
-fn check_gates_fetches_check_runs_from_the_forge() -> Result<(), BoxError> {
-    let mut fx = build_workspace("gates-forge")?;
+/// The fixture the `--checks-from-forge` gates need: a tagged crate
+/// with a pending `feat`, a `required-checks` policy and a GitHub-shaped
+/// origin rewritten onto an offline bare repo.
+fn gates_forge_workspace(label: &str, checks: &str) -> Result<GitFixture, BoxError> {
+    let mut fx = build_workspace(label)?;
     fx.tag_annotated("v0.1.0", "solo v0.1.0")?;
     fx.commit_with(&CommitSpec::files(
         vec![(
@@ -445,7 +443,7 @@ fn check_gates_fetches_check_runs_from_the_forge() -> Result<(), BoxError> {
     ))?;
     fx.write(
         "halyard.toml",
-        "[[policy]]\nid = \"ci\"\nkind = \"required-checks\"\nchecks = [\"test\", \"clippy\"]\n",
+        &format!("[[policy]]\nid = \"ci\"\nkind = \"required-checks\"\nchecks = [{checks}]\n"),
     )?;
     fx.stage_all()?;
     fx.commit("chore: configure the required checks")?;
@@ -456,16 +454,28 @@ fn check_gates_fetches_check_runs_from_the_forge() -> Result<(), BoxError> {
         "https://github.com/octo/halyard-demo.git",
     ])?;
     probe_offline_origin(&mut fx)?;
-    let passing = serde_json::json!({
-        "total_count": 2,
-        "check_runs": [
-            {"name": "test", "status": "completed", "conclusion": "success"},
-            {"name": "clippy", "status": "completed", "conclusion": "success"},
-        ],
-    })
-    .to_string();
-    let (forge, api, server) = FakeForge::new(vec![(200, passing)])?;
-    let (code, out) = halyard_with_env(
+    Ok(fx)
+}
+
+/// One check-runs response body from `(name, conclusion)` rows.
+fn check_runs_body(rows: &[(&str, &str)]) -> String {
+    let runs: Vec<serde_json::Value> = rows
+        .iter()
+        .map(|(name, conclusion)| {
+            serde_json::json!({
+                "name": name,
+                "status": "completed",
+                "conclusion": conclusion,
+            })
+        })
+        .collect();
+    serde_json::json!({ "total_count": runs.len(), "check_runs": runs }).to_string()
+}
+
+/// Runs `check --gates --checks-from-forge` against a scripted fake
+/// forge and returns the exit code and the combined output.
+fn run_gates_from_forge(fx: &GitFixture, api: &str) -> Result<(u8, String), BoxError> {
+    halyard_with_env(
         fx.root(),
         &[
             "check",
@@ -475,10 +485,24 @@ fn check_gates_fetches_check_runs_from_the_forge() -> Result<(), BoxError> {
             "json",
         ],
         &[
-            ("GITHUB_API_URL", &api),
+            ("GITHUB_API_URL", api),
             ("HALYARD_FORGE_TOKEN", "smoke-token"),
         ],
-    )?;
+    )
+}
+
+/// M12 step 5 (ADR-0072): `check --gates --checks-from-forge` fetches
+/// the check runs from the forge for the head under review and feeds
+/// them to the `required-checks` gate — a passing run passes, a failing
+/// conclusion fails the gate.
+#[test]
+fn check_gates_fetches_check_runs_from_the_forge() -> Result<(), BoxError> {
+    let fx = gates_forge_workspace("gates-forge", "\"test\", \"clippy\"")?;
+    let (forge, api, server) = FakeForge::new(vec![(
+        200,
+        check_runs_body(&[("test", "success"), ("clippy", "success")]),
+    )])?;
+    let (code, out) = run_gates_from_forge(&fx, &api)?;
     server.join().expect("the fake forge served the probe");
     assert_eq!(code, 0, "the fetched checks all succeeded: {out}");
     assert!(
@@ -487,30 +511,22 @@ fn check_gates_fetches_check_runs_from_the_forge() -> Result<(), BoxError> {
     );
     let requests = forge.received();
     assert_eq!(requests.len(), 1, "one check-runs probe: {requests:?}");
+    let path = field(requests.first().unwrap_or(&serde_json::Value::Null), "path");
     assert!(
-        field(requests.first().unwrap_or(&serde_json::Value::Null), "path").contains("/commits/")
-            && field(requests.first().unwrap_or(&serde_json::Value::Null), "path")
-                .contains("/check-runs"),
+        path.contains("/commits/") && path.contains("/check-runs"),
         "the probe hits the documented check-runs path: {requests:?}"
     );
+    Ok(())
+}
 
-    let failing = serde_json::json!({
-        "total_count": 2,
-        "check_runs": [
-            {"name": "test", "status": "completed", "conclusion": "success"},
-            {"name": "clippy", "status": "completed", "conclusion": "failure"},
-        ],
-    })
-    .to_string();
-    let (_forge, api, server) = FakeForge::new(vec![(200, failing)])?;
-    let (code, out) = halyard_with_env(
-        fx.root(),
-        &["check", "--gates", "--checks-from-forge"],
-        &[
-            ("GITHUB_API_URL", &api),
-            ("HALYARD_FORGE_TOKEN", "smoke-token"),
-        ],
-    )?;
+#[test]
+fn check_gates_from_forge_fails_on_a_failed_check() -> Result<(), BoxError> {
+    let fx = gates_forge_workspace("gates-forge-fail", "\"test\", \"clippy\"")?;
+    let (_forge, api, server) = FakeForge::new(vec![(
+        200,
+        check_runs_body(&[("test", "success"), ("clippy", "failure")]),
+    )])?;
+    let (code, out) = run_gates_from_forge(&fx, &api)?;
     server.join().expect("the fake forge served the probe");
     assert_eq!(code, 1, "a failing fetched check fails the gate: {out}");
     assert!(
@@ -520,23 +536,29 @@ fn check_gates_fetches_check_runs_from_the_forge() -> Result<(), BoxError> {
     Ok(())
 }
 
+/// A forge that refuses the check-runs query (404) keeps its own
+/// `E-FORGE-*` code and fails the command — no pretended fetch.
+#[test]
+fn check_gates_from_forge_surfaces_the_forge_refusal() -> Result<(), BoxError> {
+    let fx = gates_forge_workspace("gates-forge-404", "\"test\"")?;
+    let (_forge, api, server) =
+        FakeForge::new(vec![(404, "{\"message\":\"Not Found\"}".to_owned())])?;
+    let (code, out) = run_gates_from_forge(&fx, &api)?;
+    server.join().expect("the fake forge served the probe");
+    assert_eq!(
+        code, 1,
+        "a refused check-runs query fails the command: {out}"
+    );
+    assert!(
+        out.contains("E-FORGE-AUTH"),
+        "the forge refusal keeps its own code: {out}"
+    );
+    Ok(())
+}
+
 #[test]
 fn check_gates_from_forge_without_credentials_declines() -> Result<(), BoxError> {
-    let mut fx = build_workspace("gates-forge-no-creds")?;
-    fx.tag_annotated("v0.1.0", "solo v0.1.0")?;
-    fx.commit_with(&CommitSpec::files(
-        vec![(
-            "src/lib.rs".to_owned(),
-            "pub const C: usize = 2;\n".to_owned(),
-        )],
-        "feat: extend the crate surface",
-    ))?;
-    fx.write(
-        "halyard.toml",
-        "[[policy]]\nid = \"ci\"\nkind = \"required-checks\"\nchecks = [\"test\"]\n",
-    )?;
-    fx.stage_all()?;
-    fx.commit("chore: configure the required checks")?;
+    let fx = gates_forge_workspace("gates-forge-no-creds", "\"test\"")?;
     let (code, out) = halyard_with_env(
         fx.root(),
         &["check", "--gates", "--checks-from-forge"],

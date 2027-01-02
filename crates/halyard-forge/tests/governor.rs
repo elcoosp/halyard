@@ -594,3 +594,30 @@ impl<T: std::fmt::Debug> UnwrapErrRefused<T> for Result<T, ForgeError> {
         }
     }
 }
+
+#[test]
+fn check_runs_rides_the_governor_as_a_budgeted_read() {
+    let forge = MemoryForge::new();
+    forge.set_check_runs(vec![halyard_core::checks::CheckResult::new(
+        "test", "success",
+    )]);
+    let (clock, sleeper, _script) = scripted_time(0);
+    let governor = Governor::new(&forge, GovernorPolicy::default(), clock, sleeper);
+    let runs = governor
+        .check_runs("main")
+        .unwrap_or_else(|e| unreachable!("the seeded run comes back: {e}"));
+    assert_eq!(runs.len(), 1);
+    assert_eq!(
+        governor.spent(),
+        1,
+        "the check-runs read is a budgeted forge call"
+    );
+    assert!(
+        forge
+            .calls()
+            .iter()
+            .any(|record| record.method == "check_runs"),
+        "the adapter recorded the call: {:?}",
+        forge.calls()
+    );
+}

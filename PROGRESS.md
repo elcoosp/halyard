@@ -4419,6 +4419,20 @@ Status values: `not started` / `partial` / `done` / `blocked`.
 - **Tests.** 1 wire parse test (null conclusion → pending), 1 memory
   forge seam test, 2 CLI e2e over the loopback mock forge (passing and
   failing fetched checks, plus the credential decline).
+- **Blind review (fresh particle-1 subagent, /tmp clone, adversarial
+  repros + mutation checks), fixed in the follow-up commit.** 1 medium +
+  3 low defects caught before landing: (1) medium — the check-runs path
+  interpolated the reference unencoded, so a legal branch name carrying
+  `#` or `%` addressed the wrong route (now `encode_path_segment`); (2)
+  low — a null `name` in the response killed the whole parse (now
+  `Option<String>`); (3) low — the E-CLI-GATES page claimed a forge
+  refusal is E-CLI-GATES (it keeps its `E-FORGE-*` code, corrected); (4)
+  low — a detached HEAD named "the comment mode" in a checks-from-forge
+  run (the head selection now takes the mode's name). Mutation pass: 6
+  of 9 caught; the 3 survivors (render dropping the schema tag, the
+  non-2xx mapping returning an empty list, the governor forwarding
+  without a budget assertion) closed by a core assertion, a 404 CLI
+  case and a governor test.
 - **Recorded limit.** One page of 100 check runs (pagination open); the
   approval state and the vulnerability scan stay the network-bound M12
   items.

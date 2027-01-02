@@ -4570,7 +4570,7 @@ fn fetch_check_runs() -> Result<String, CliError> {
     let governor =
         halyard_forge::Governor::new(inner.as_ref(), governor_policy_from_env()?, clock, sleeper);
     let forge: &dyn halyard_forge::Forge = &governor;
-    let head = comment_head_branch()?;
+    let head = comment_head_branch("checks-from-forge")?;
     let runs = forge
         .check_runs(&head)
         .map_err(|error| CliError::new(error.code(), error.to_string()))?;
@@ -4813,7 +4813,7 @@ fn run_check_comment(
     let governor =
         halyard_forge::Governor::new(inner.as_ref(), governor_policy_from_env()?, clock, sleeper);
     let forge: &dyn halyard_forge::Forge = &governor;
-    let head = comment_head_branch()?;
+    let head = comment_head_branch("comment")?;
     let branch = halyard_forge::BranchName::new(&head)
         .map_err(|e| CliError::new(e.code(), e.to_string()))?;
     let found = forge
@@ -4871,7 +4871,7 @@ fn comment_line(outcome: &CheckCommentOutcome) -> String {
 /// checked-out branch (in-process `gix` — no subprocess, I6). Detached
 /// HEAD is an honest decline: the comment mode finds the PR by its head
 /// branch, and a detached checkout names none.
-fn comment_head_branch() -> Result<String, CliError> {
+fn comment_head_branch(mode: &str) -> Result<String, CliError> {
     if let Some(branch) = std::env::var("GITHUB_HEAD_REF")
         .ok()
         .filter(|b| !b.is_empty())
@@ -4887,14 +4887,16 @@ fn comment_head_branch() -> Result<String, CliError> {
     let head = repo.head().map_err(|e| {
         CliError::new(
             "E-GIT-HEAD",
-            format!("cannot resolve HEAD for the comment target: {e}"),
+            format!("cannot resolve HEAD for the {mode} target: {e}"),
         )
     })?;
     let Some(referent) = head.try_into_referent() else {
         return Err(CliError::new(
             "E-CLI-COMMENT",
-            "HEAD is detached — the comment mode finds the PR by its head branch; run in a \
-             PR workflow (GITHUB_HEAD_REF carries it) or check out a branch",
+            format!(
+                "HEAD is detached — the {mode} mode needs the head branch; run in a PR \
+                 workflow (GITHUB_HEAD_REF carries it) or check out a branch"
+            ),
         ));
     };
     // Branch names are UTF-8 in practice; a non-UTF-8 name cannot ride

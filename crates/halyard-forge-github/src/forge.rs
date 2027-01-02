@@ -690,8 +690,9 @@ impl<T: HttpTransport> Forge for GitHubRestForge<T> {
             ));
         }
         let path = format!(
-            "{}/commits/{reference}/check-runs?per_page={PAGE}",
-            self.endpoint.repo_prefix()
+            "{}/commits/{}/check-runs?per_page={PAGE}",
+            self.endpoint.repo_prefix(),
+            wire::encode_path_segment(reference)
         );
         let headers = self.headers(&mut state)?;
         let request = HttpRequest {
