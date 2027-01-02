@@ -21,10 +21,12 @@ what it ran (`halyard-checks/v1`). The gate judges the report.
 - **A checks report in core** (`halyard_core::checks`): the stable
   `halyard-checks/v1` document —
   `{"schema": "halyard-checks/v1", "checks": [{"name": …, "conclusion": …}]}` —
-  parsed fail-closed (not the documented shape is an error the gate
-  reports). Only the exact conclusion `success` (case-insensitive)
-  passes; `failure`, `pending`, `skipped`, an unknown value or an empty
-  string does not.
+  parsed fail-closed (not the documented shape, or a `schema` tag other
+  than `halyard-checks/v1`, is an error the gate reports). Only the
+  exact conclusion `success` (case-insensitive) passes; `failure`,
+  `pending`, `skipped`, an unknown value or an empty string does not.
+  A matrix CI can report one check name more than once: **every** row
+  named after a required check must be a success.
 - **One more gate kind**: `kind = "required-checks"` with a non-empty,
   duplicate-free `checks` list and no other field (a `packages`, `min`,
   `max`, `start`, `end`, `expr` or `file` on it refuses

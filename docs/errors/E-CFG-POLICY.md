@@ -34,7 +34,7 @@ pending plan (AGENTS.md M12 step 1: release gates as code).
   names an absolute or `..` `file` path, or two codeowners gates name
   different files (ADR-0070);
 - a `required-checks` gate lacks `checks`, repeats a check, carries
-  another kind's fields, or another kind carries `checks` (ADR-0071).
+  another kind's fields, or any other kind carries `checks` (ADR-0071).
 
 ## Fix
 

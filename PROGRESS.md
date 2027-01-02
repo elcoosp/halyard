@@ -4386,6 +4386,17 @@ Status values: `not started` / `partial` / `done` / `blocked`.
 - **Tests.** 2 report unit tests, 1 policy test (pass / failed / missing
   / no report / unparseable / nothing pending), 5 config resolve tests,
   4 CLI e2e (pass, failed+missing, no report, unreadable file).
+- **Blind review (fresh particle-1 subagent, /tmp clone, adversarial
+  repros + mutation checks), fixed in the follow-up commit.** 2 medium +
+  1 low defects caught before landing: (1) medium — a `codeowners` gate
+  accepted a `checks` list and silently dropped it (the resolve guard
+  missed that field); (2) medium — duplicate report rows for one check
+  were order-dependent (`success` first passed even with a later
+  `failure` row); every row named after a required check must now
+  succeed; (3) low — the declared `schema` tag was not validated, now
+  only `halyard-checks/v1` parses. Mutation pass: 8 of 11 caught; the 3
+  survivors (freeze/cel gates ignoring `checks`, the parse-error detail,
+  duplicate rows) were closed by two resolve tests and two core cases.
 - **Still open, recorded.** Fetching check state from the forge, the
   approval state and the vulnerability scan stay the network-bound M12
   items.

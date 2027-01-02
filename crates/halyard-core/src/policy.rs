@@ -468,16 +468,21 @@ fn checks_verdict(required: &[String], inputs: &PolicyInputs<'_>) -> (bool, Vec<
     let mut failed: Vec<String> = Vec::new();
     let mut subjects: Vec<String> = Vec::new();
     for name in required {
-        match crate::checks::find(&report, name) {
-            Some(check) if crate::checks::is_success(&check.conclusion) => {}
-            Some(check) => {
-                failed.push(format!("{name} ({})", check.conclusion.trim()));
-                subjects.push(name.clone());
-            }
-            None => {
-                failed.push(format!("{name} (missing)"));
-                subjects.push(name.clone());
-            }
+        let rows = crate::checks::rows_named(&report, name);
+        if rows.is_empty() {
+            failed.push(format!("{name} (missing)"));
+            subjects.push(name.clone());
+            continue;
+        }
+        // Every row named `name` must be a success: a matrix CI can
+        // report one check name several times and one failing run is
+        // enough to block.
+        if let Some(bad) = rows
+            .iter()
+            .find(|check| !crate::checks::is_success(&check.conclusion))
+        {
+            failed.push(format!("{name} ({})", bad.conclusion.trim()));
+            subjects.push(name.clone());
         }
     }
     if failed.is_empty() {
@@ -1262,6 +1267,25 @@ mod tests {
         assert!(!no_report.passed, "no checks report fails closed");
         let broken = evaluate_with(std::slice::from_ref(&gate), &inputs(Some("nope")));
         assert!(!broken.passed, "an unparseable report fails closed");
+        assert!(
+            broken
+                .gates
+                .first()
+                .is_some_and(|g| g.detail.contains("does not parse")),
+            "{broken:?}"
+        );
+        let mixed = evaluate_with(
+            std::slice::from_ref(&gate),
+            &inputs(Some(
+                r#"{"checks":[{"name":"test","conclusion":"success"},
+                    {"name":"test","conclusion":"failure"},
+                    {"name":"clippy","conclusion":"success"}]}"#,
+            )),
+        );
+        assert!(
+            !mixed.passed,
+            "a failure row for a required check fails even after a success row: {mixed:?}"
+        );
         let idle = evaluate_with(
             std::slice::from_ref(&gate),
             &PolicyInputs {

@@ -43,11 +43,21 @@ pub struct CheckReport {
     pub checks: Vec<CheckResult>,
 }
 
+/// The schema tag this parser reads.
+pub const SCHEMA: &str = "halyard-checks/v1";
+
 /// Parses a checks report. Fail-closed: a document that is not the
-/// documented shape is an error the gate reports.
+/// documented shape, or that declares another schema tag, is an error
+/// the gate reports.
 pub fn parse(text: &str) -> Result<CheckReport, String> {
-    serde_json::from_str::<CheckReport>(text)
-        .map_err(|error| format!("not a halyard-checks document: {error}"))
+    let report = serde_json::from_str::<CheckReport>(text)
+        .map_err(|error| format!("not a halyard-checks document: {error}"))?;
+    if let Some(schema) = report.schema.as_deref().filter(|s| s.trim() != SCHEMA) {
+        return Err(format!(
+            "unsupported schema tag {schema:?} (this halyard reads {SCHEMA:?})"
+        ));
+    }
+    Ok(report)
 }
 
 /// Whether one conclusion counts as a passing check — only `success`
@@ -65,6 +75,17 @@ pub fn find<'a>(report: &'a CheckReport, name: &str) -> Option<&'a CheckResult> 
         .checks
         .iter()
         .find(|check| check.name.trim() == name.trim())
+}
+
+/// Every row the report carries for `name` (a matrix CI can report one
+/// check name more than once).
+#[must_use]
+pub fn rows_named<'a>(report: &'a CheckReport, name: &str) -> Vec<&'a CheckResult> {
+    report
+        .checks
+        .iter()
+        .filter(|check| check.name.trim() == name.trim())
+        .collect()
 }
 
 #[cfg(test)]
@@ -87,6 +108,24 @@ mod tests {
         assert!(find(&report, "missing").is_none());
         assert!(parse("not json").is_err());
         assert!(parse(r#"{"checks":[{"name":1}]}"#).is_err());
+        assert!(
+            parse(r#"{"schema":"halyard-checks/v2","checks":[]}"#).is_err(),
+            "another schema tag refuses"
+        );
+        assert!(
+            parse(r#"{"schema":"halyard-checks/v1","checks":[]}"#).is_ok(),
+            "the documented tag parses"
+        );
+        let rows = parse(
+            r#"{"checks":[{"name":"test","conclusion":"success"},
+                {"name":"test","conclusion":"failure"}]}"#,
+        )
+        .expect("parses");
+        assert_eq!(
+            rows_named(&rows, "test").len(),
+            2,
+            "both rows of a matrix check are visible"
+        );
         assert_eq!(
             parse(r#"{"checks":[]}"#)
                 .expect("an empty list parses")

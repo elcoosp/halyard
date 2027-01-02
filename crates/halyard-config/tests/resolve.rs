@@ -1646,3 +1646,57 @@ checks = ["clippy"]
         "the reason names the kind's fields: {error}"
     );
 }
+
+#[test]
+fn a_codeowners_gate_with_checks_refuses() {
+    let src = r#"
+[[policy]]
+id = "owners"
+kind = "codeowners"
+packages = ["core-*"]
+checks = ["test"]
+"#;
+    let error = resolve(&[
+        Layer::Defaults,
+        Layer::File(policy_config(src).expect("parses")),
+    ])
+    .expect_err("a codeowners gate with checks refuses");
+    assert_eq!(error.code(), "E-CFG-POLICY");
+    assert!(
+        error
+            .to_string()
+            .contains("takes only `packages` and `file`"),
+        "the reason names the kind's fields: {error}"
+    );
+}
+
+#[test]
+fn a_freeze_and_a_cel_gate_with_checks_refuse() {
+    let freeze = r#"
+[[policy]]
+id = "freeze"
+kind = "freeze"
+start = "2026-12-20T00:00:00Z"
+end = "2027-01-04T00:00:00Z"
+checks = ["test"]
+"#;
+    let error = resolve(&[
+        Layer::Defaults,
+        Layer::File(policy_config(freeze).expect("parses")),
+    ])
+    .expect_err("a freeze gate with checks refuses");
+    assert_eq!(error.code(), "E-CFG-POLICY");
+    let cel = r#"
+[[policy]]
+id = "expr"
+kind = "cel"
+expr = "true"
+checks = ["test"]
+"#;
+    let error = resolve(&[
+        Layer::Defaults,
+        Layer::File(policy_config(cel).expect("parses")),
+    ])
+    .expect_err("a cel gate with checks refuses");
+    assert_eq!(error.code(), "E-CFG-POLICY");
+}

@@ -932,6 +932,7 @@ fn codeowners_kind_of(
         || entry.min.is_some()
         || entry.max.is_some()
         || entry.expr.is_some()
+        || !entry.checks.is_empty()
     {
         return Err(policy_fail(
             label,
