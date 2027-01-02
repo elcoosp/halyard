@@ -28,6 +28,8 @@ use wasmtime::Store;
 use wasmtime::StoreLimits;
 use wasmtime::StoreLimitsBuilder;
 
+pub mod index;
+
 mod wit {
     wasmtime::component::bindgen!({
         path: "wit",
@@ -68,9 +70,18 @@ pub const CODE_FUEL: &str = "E-PLUGIN-FUEL";
 /// `E-PLUGIN-API`: the plugin declares a `halyard:plugin` version this
 /// host does not speak.
 pub const CODE_API: &str = "E-PLUGIN-API";
+/// `E-PLUGIN-INDEX`: the plugin index document is malformed, or its
+/// entry disagrees with the descriptor the plugin declares.
+pub const CODE_INDEX: &str = "E-PLUGIN-INDEX";
+/// `E-PLUGIN-DIGEST`: the component's sha256 differs from the digest the
+/// index pins.
+pub const CODE_DIGEST: &str = "E-PLUGIN-DIGEST";
+/// `E-PLUGIN-NOT-INDEXED`: the plugin's declared name has no entry in
+/// the index.
+pub const CODE_NOT_INDEXED: &str = "E-PLUGIN-NOT-INDEXED";
 
 /// The extension points a plugin can serve (the WIT `plugin-kind` enum).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum PluginKind {
     /// An ecosystem adapter (`EcosystemAdapter` mirror).
@@ -123,7 +134,7 @@ pub struct PluginError {
 }
 
 impl PluginError {
-    fn new(code: &'static str, message: impl Into<String>) -> Self {
+    pub(crate) fn new(code: &'static str, message: impl Into<String>) -> Self {
         Self {
             code,
             message: message.into(),

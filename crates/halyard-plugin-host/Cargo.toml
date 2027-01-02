@@ -14,11 +14,11 @@ repository.workspace = true
 wasmtime = { workspace = true }
 serde = { workspace = true }
 semver = { workspace = true }
-
-[dev-dependencies]
-# The descriptor's JSON form (the `--format json` document the CLI prints
-# and the kebab-case kind names).
+# M9 step 2 (ADR-0076): the registry index is a JSON document and the
+# plugin digest is the conventional sha256 hex (the `sha2` crate the
+# action distribution already hashes with).
 serde_json = { workspace = true }
+sha2 = { workspace = true }
 
 [lints]
 workspace = true

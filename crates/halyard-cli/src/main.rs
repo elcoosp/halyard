@@ -516,6 +516,19 @@ enum PluginAction {
         /// Path to the plugin component.
         #[arg(value_name = "PATH")]
         path: std::path::PathBuf,
+        /// Verify the component against a `halyard-plugins/v1` index
+        /// (M9 step 2, ADR-0076): the declared name must have an entry
+        /// that agrees with the descriptor and the component's sha256
+        /// must equal the pinned digest.
+        #[arg(long, value_name = "PATH")]
+        index: Option<std::path::PathBuf>,
+    },
+    /// Print the plugins a `halyard-plugins/v1` index document lists
+    /// (M9 step 2, ADR-0076).
+    Index {
+        /// Path to the plugin index document.
+        #[arg(value_name = "PATH")]
+        path: std::path::PathBuf,
     },
 }
 
@@ -897,8 +910,12 @@ fn run(cli: &Cli, profiler: &mut Profiler) -> Result<ExitCode, CliError> {
         ),
         Command::Doctor { registries } => doctor_command(cli, profiler, *registries),
         Command::Plugin { action } => {
-            let PluginAction::Check { path } = action;
-            cmd_plugin_check(cli, path)?;
+            match action {
+                PluginAction::Check { path, index } => {
+                    cmd_plugin_check(cli, path, index.as_deref())?;
+                }
+                PluginAction::Index { path } => cmd_plugin_index(cli, path)?,
+            }
             Ok(ExitCode::SUCCESS)
         }
         Command::Schema { what } => Ok(cmd_schema(*what)),
@@ -914,11 +931,19 @@ fn run(cli: &Cli, profiler: &mut Profiler) -> Result<ExitCode, CliError> {
 /// The `plugin check` command (M9, ADR-0075): one descriptor per plugin
 /// component — the JSON form under `--format json`, a two-line human
 /// summary otherwise. Every refusal is the host's own `E-PLUGIN-*` code.
-fn cmd_plugin_check(cli: &Cli, path: &std::path::Path) -> Result<(), CliError> {
+fn cmd_plugin_check(
+    cli: &Cli,
+    path: &std::path::Path,
+    index: Option<&std::path::Path>,
+) -> Result<(), CliError> {
     let refusal =
         |e: halyard_plugin_host::PluginError| CliError::new(e.code(), e.message().to_owned());
     let host = halyard_plugin_host::PluginHost::new().map_err(refusal)?;
     let descriptor = host.inspect_file(path).map_err(refusal)?;
+    let pinned = match index {
+        Some(index_path) => Some(verify_against_index(index_path, path, &descriptor)?),
+        None => None,
+    };
     if cli.format == Format::Json {
         print_pretty_json(&json_value(&descriptor)?)?;
     } else {
@@ -928,6 +953,65 @@ fn cmd_plugin_check(cli: &Cli, path: &std::path::Path) -> Result<(), CliError> {
             descriptor.name, descriptor.version, descriptor.api_version
         );
         println!("kinds: {}", kinds.join(", "));
+        if let Some(digest) = pinned {
+            println!("index: pinned at {digest}");
+        }
+    }
+    Ok(())
+}
+
+/// Reads the index document and checks the loaded component against it
+/// (ADR-0076). The component's bytes are read again for the digest.
+fn verify_against_index(
+    index_path: &std::path::Path,
+    plugin_path: &std::path::Path,
+    descriptor: &halyard_plugin_host::Descriptor,
+) -> Result<String, CliError> {
+    let text = std::fs::read_to_string(index_path).map_err(|e| {
+        CliError::new(
+            halyard_plugin_host::CODE_INDEX,
+            format!("{}: {e}", index_path.display()),
+        )
+    })?;
+    let index = halyard_plugin_host::index::PluginIndex::parse(&text)
+        .map_err(|e| CliError::new(e.code(), e.message().to_owned()))?;
+    let bytes = std::fs::read(plugin_path).map_err(|e| {
+        CliError::new(
+            halyard_plugin_host::CODE_READ,
+            format!("{}: {e}", plugin_path.display()),
+        )
+    })?;
+    let entry = index
+        .verify(descriptor, &bytes)
+        .map_err(|e| CliError::new(e.code(), e.message().to_owned()))?;
+    Ok(entry.digest.clone())
+}
+
+/// The `plugin index` command (M9 step 2, ADR-0076): the parsed
+/// `halyard-plugins/v1` document — the JSON form under `--format json`,
+/// one `name version [kinds] digest` line per entry otherwise.
+fn cmd_plugin_index(cli: &Cli, path: &std::path::Path) -> Result<(), CliError> {
+    let text = std::fs::read_to_string(path).map_err(|e| {
+        CliError::new(
+            halyard_plugin_host::CODE_INDEX,
+            format!("{}: {e}", path.display()),
+        )
+    })?;
+    let index = halyard_plugin_host::index::PluginIndex::parse(&text)
+        .map_err(|e| CliError::new(e.code(), e.message().to_owned()))?;
+    if cli.format == Format::Json {
+        print_pretty_json(&json_value(&index)?)?;
+    } else {
+        for entry in &index.plugins {
+            let kinds: Vec<&str> = entry.kinds.iter().map(|k| k.as_str()).collect();
+            println!(
+                "{} {} [{}] {}",
+                entry.name,
+                entry.version,
+                kinds.join(","),
+                entry.digest
+            );
+        }
     }
     Ok(())
 }

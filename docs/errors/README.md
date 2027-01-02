@@ -102,6 +102,9 @@ link would rot with the page paths).
 | `E-PLUGIN-CONTRACT` | [E-PLUGIN-CONTRACT.md](E-PLUGIN-CONTRACT.md) | plugin host: the component breaks the `halyard:plugin` contract or declares an invalid descriptor (M9 step 1, ADR-0075) |
 | `E-PLUGIN-FUEL` | [E-PLUGIN-FUEL.md](E-PLUGIN-FUEL.md) | plugin host: the plugin exhausted its fuel budget (M9 step 1, ADR-0075) |
 | `E-PLUGIN-API` | [E-PLUGIN-API.md](E-PLUGIN-API.md) | plugin host: the plugin declares another `halyard:plugin` api version (M9 step 1, ADR-0075) |
+| `E-PLUGIN-INDEX` | [E-PLUGIN-INDEX.md](E-PLUGIN-INDEX.md) | plugin host: the registry index is malformed or disagrees with the declared descriptor (M9 step 2, ADR-0076) |
+| `E-PLUGIN-DIGEST` | [E-PLUGIN-DIGEST.md](E-PLUGIN-DIGEST.md) | plugin host: the component's sha256 differs from the digest the index pins (M9 step 2, ADR-0076) |
+| `E-PLUGIN-NOT-INDEXED` | [E-PLUGIN-NOT-INDEXED.md](E-PLUGIN-NOT-INDEXED.md) | plugin host: the plugin's declared name has no entry in the index (M9 step 2, ADR-0076) |
 | `E-ACTION-OUTPUT` | [E-ACTION-OUTPUT.md](E-ACTION-OUTPUT.md) | action-output seam: an output name/value the GITHUB_OUTPUT grammar cannot carry verbatim, or the sink is unwritable (§12 step 1, ADR-0037) |
 | `E-ACTION-SUMMARY` | [E-ACTION-SUMMARY.md](E-ACTION-SUMMARY.md) | action-output seam: the §12 job summary has no GITHUB_STEP_SUMMARY sink or the sink is unwritable (§12 step 1, ADR-0037) |
 | `E-ACTION-PLAN` | [E-ACTION-PLAN.md](E-ACTION-PLAN.md) | action-output seam: the canonical plan file cannot be written (§12 step 1, ADR-0037) |

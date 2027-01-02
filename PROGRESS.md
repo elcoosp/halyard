@@ -4574,3 +4574,31 @@ Status values: `not started` / `partial` / `done` / `blocked`.
 - **Still open, recorded.** The registry index document, the WIT
   mirrors of `EcosystemAdapter`/`ChangelogRenderer`/`Policy`, a JS/TS
   guest toolchain, plugin discovery from config, epoch interruption.
+
+### 2027-01-02 — M9 step 2: the plugin registry index (ADR-0076)
+
+- **The index document** (`halyard-plugins/v1`) in
+  `halyard_plugin_host::index`: `{schema, plugins: [{name, version,
+  api_version, kinds, digest, source?}]}` — parsed fail-closed
+  (wrong schema tag, empty plugin list, duplicate name, invalid entry —
+  blank/padded name, non-semver version, foreign api version, empty or
+  unknown kinds — or a digest that is not `sha256:<64 lowercase hex>`
+  refuses the document with `E-PLUGIN-INDEX`).
+- **Verification** (`PluginIndex::verify`): the declared name must be
+  listed (`E-PLUGIN-NOT-INDEXED`), the entry must agree with the
+  descriptor (version, api version, kinds → `E-PLUGIN-INDEX`), and the
+  component's sha256 (`sha2`) must equal the pinned digest
+  (`E-PLUGIN-DIGEST`).
+- **The CLI**: `halyard plugin check <PATH> --index <PATH>` (human
+  gains `index: pinned at sha256:…`; JSON stays the descriptor
+  document) and `halyard plugin index <PATH>` (lines or JSON).
+- **Tests.** 10 index unit tests (known sha256 vector, well-formed,
+  wrong schema, empty, duplicate, bad digests, foreign api, unknown
+  kind, verify accept/tamper/unlisted, entry disagreement), 4 CLI e2e
+  tests (pinned ok, tampered digest, listing, malformed document).
+- **Docs.** ADR-0076; three `E-PLUGIN-*` pages (INDEX, DIGEST,
+  NOT-INDEXED) with both index rows; CLI reference + `halyard-cli`
+  README; arch M9 as-built note; PROGRESS.
+- **Still open, recorded.** An HTTP index/plugin client, signature
+  verification beyond the digest, a lockfile pinning an index entry,
+  the WIT mirrors, a JS guest toolchain.
