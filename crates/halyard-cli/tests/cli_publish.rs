@@ -553,16 +553,7 @@ impl FakeIndex {
         let server = Arc::clone(&index);
         thread::spawn(move || {
             while let Ok((mut stream, _addr)) = listener.accept() {
-                if let Some(path) = server.serve_one(&mut stream) {
-                    server
-                        .seen
-                        .lock()
-                        .unwrap_or_else(PoisonError::into_inner)
-                        .insert(path);
-                }
-                server
-                    .served
-                    .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                let _ = server.serve_one(&mut stream);
             }
         });
         Ok((index, format!("http://127.0.0.1:{port}{base_path}")))
@@ -585,7 +576,9 @@ impl FakeIndex {
 
     /// Reads one HTTP exchange and answers it: `404` on the first hit
     /// of the path (not yet published), `200` + the index line after.
-    /// Returns the served path.
+    /// The request is counted in `served` before the response is
+    /// written, so the counter is already accurate when the client sees
+    /// the answer (a read after the child exits cannot race it).
     fn serve_one(&self, stream: &mut TcpStream) -> Option<String> {
         let mut buf = Vec::new();
         let mut chunk = [0_u8; 4096];
@@ -616,6 +609,8 @@ impl FakeIndex {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .insert(path.clone());
+        self.served
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         let name = path.rsplit('/').next().unwrap_or_default().to_owned();
         let version = self.versions.get(&name);
         let (status, body) = match (first_hit, version) {
