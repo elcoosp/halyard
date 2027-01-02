@@ -440,3 +440,130 @@ fn the_codeowners_lookup_prefers_the_github_path() -> Result<(), BoxError> {
     );
     Ok(())
 }
+
+/// Writes a `halyard-checks/v1` report into the fixture and returns its
+/// path (the file is not part of any package: it sits in the fixture
+/// dir, outside the crate's manifest walk).
+fn write_checks_report(
+    fx: &GitFixture,
+    name: &str,
+    checks: &[(&str, &str)],
+) -> Result<std::path::PathBuf, BoxError> {
+    let rows: Vec<String> = checks
+        .iter()
+        .map(|(check, conclusion)| {
+            format!("{{\"name\":\"{check}\",\"conclusion\":\"{conclusion}\"}}")
+        })
+        .collect();
+    let body = format!(
+        "{{\"schema\":\"halyard-checks/v1\",\"checks\":[{}]}}\n",
+        rows.join(",")
+    );
+    let path = fixture_dir(name)?.join("checks.json");
+    std::fs::write(&path, body)?;
+    let _ = fx;
+    Ok(path)
+}
+
+#[test]
+fn a_required_checks_gate_passes_when_every_check_succeeded() -> Result<(), BoxError> {
+    let mut fx = build_workspace(
+        "checks-pass",
+        "[[policy]]\nid = \"ci\"\nkind = \"required-checks\"\nchecks = [\"test\", \"clippy\"]\n",
+    )?;
+    pending_feat(&mut fx)?;
+    let report = write_checks_report(
+        &fx,
+        "checks-pass-report",
+        &[("test", "success"), ("clippy", "success")],
+    )?;
+    let (code, text) = halyard(
+        fx.root(),
+        &[
+            "check",
+            "--gates",
+            "--checks-file",
+            report.to_str().unwrap_or_default(),
+            "--format",
+            "json",
+        ],
+    )?;
+    assert_eq!(code, 0, "every required check succeeded: {text}");
+    assert!(
+        text.contains("\"kind\": \"required-checks\""),
+        "the kind rides the report: {text}"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_required_checks_gate_fails_on_a_failed_or_missing_check() -> Result<(), BoxError> {
+    let mut fx = build_workspace(
+        "checks-fail",
+        "[[policy]]\nid = \"ci\"\nkind = \"required-checks\"\nchecks = [\"test\", \"clippy\"]\n",
+    )?;
+    pending_feat(&mut fx)?;
+    let report = write_checks_report(&fx, "checks-fail-report", &[("test", "failure")])?;
+    let (code, text) = halyard(
+        fx.root(),
+        &[
+            "check",
+            "--gates",
+            "--checks-file",
+            report.to_str().unwrap_or_default(),
+        ],
+    )?;
+    assert_eq!(code, 1, "a failed / missing check fails the gate: {text}");
+    assert!(
+        text.contains("did not succeed"),
+        "the detail names the failures: {text}"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_required_checks_gate_without_a_report_fails_closed() -> Result<(), BoxError> {
+    let mut fx = build_workspace(
+        "checks-none",
+        "[[policy]]\nid = \"ci\"\nkind = \"required-checks\"\nchecks = [\"test\"]\n",
+    )?;
+    pending_feat(&mut fx)?;
+    let (code, text) = halyard(fx.root(), &["check", "--gates"])?;
+    assert_eq!(code, 1, "no checks report: the gate fails closed: {text}");
+    assert!(
+        text.contains("--checks-file"),
+        "the detail names the missing input: {text}"
+    );
+    Ok(())
+}
+
+#[test]
+fn an_unreadable_checks_file_is_an_e_cli_gates_refusal() -> Result<(), BoxError> {
+    let mut fx = build_workspace(
+        "checks-unreadable",
+        "[[policy]]\nid = \"ci\"\nkind = \"required-checks\"\nchecks = [\"test\"]\n",
+    )?;
+    pending_feat(&mut fx)?;
+    let (code, text) = halyard(
+        fx.root(),
+        &[
+            "--format",
+            "json",
+            "check",
+            "--gates",
+            "--checks-file",
+            "/nonexistent/halyard-checks.json",
+        ],
+    )?;
+    assert_eq!(code, 1, "an unreadable report refuses: {text}");
+    let value: serde_json::Value = serde_json::from_str(text.trim())?;
+    assert_eq!(
+        value
+            .get("error")
+            .and_then(|error| error.get("code"))
+            .and_then(serde_json::Value::as_str),
+        Some("E-CLI-GATES"),
+        "the refusal carries its stable code: {text}"
+    );
+    Ok(())
+}

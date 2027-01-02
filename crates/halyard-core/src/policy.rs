@@ -70,6 +70,12 @@ pub enum GateKind {
         /// The expression text (validated at config resolve).
         expr: String,
     },
+    /// Every named check must have a `success` conclusion in the
+    /// checks report (M12 step 4, ADR-0071).
+    RequiredChecks {
+        /// The required check names.
+        checks: Vec<String>,
+    },
     /// Every selected pending release's manifest path must be owned by
     /// a CODEOWNERS rule (M12 step 3, ADR-0070).
     Codeowners {
@@ -91,6 +97,7 @@ impl GateKind {
             Self::Hold { .. } => "hold",
             Self::Cel { .. } => "cel",
             Self::Codeowners { .. } => "codeowners",
+            Self::RequiredChecks { .. } => "required-checks",
         }
     }
 
@@ -98,7 +105,7 @@ impl GateKind {
     /// which is workspace-wide).
     fn packages(&self) -> Option<&[String]> {
         match self {
-            Self::Freeze { .. } | Self::Cel { .. } => None,
+            Self::Freeze { .. } | Self::Cel { .. } | Self::RequiredChecks { .. } => None,
             Self::MinBump { packages, .. }
             | Self::MaxBump { packages, .. }
             | Self::Hold { packages }
@@ -152,6 +159,8 @@ pub struct PolicyInputs<'a> {
     pub releases: &'a [PlanRelease],
     /// The CODEOWNERS document text, when the repository carries one.
     pub codeowners: Option<&'a str>,
+    /// The checks report text (`halyard-checks/v1`), when one was given.
+    pub checks: Option<&'a str>,
     /// The clock input (Unix seconds, UTC).
     pub now_unix: u64,
 }
@@ -179,6 +188,7 @@ pub fn evaluate(
             package_manifests: &[],
             releases,
             codeowners: None,
+            checks: None,
             now_unix,
         },
     )
@@ -205,6 +215,7 @@ fn evaluate_one(gate: &PolicyGate, inputs: &PolicyInputs<'_>) -> GateVerdict {
             freeze_verdict(*start, *end, inputs.releases, inputs.now_unix)
         }
         GateKind::Cel { expr } => cel_verdict(expr, inputs),
+        GateKind::RequiredChecks { checks } => checks_verdict(checks, inputs),
         GateKind::Codeowners { packages, file } => {
             codeowners_verdict(packages, file.as_deref(), inputs)
         }
@@ -379,9 +390,10 @@ fn selection_verdict(gate: &PolicyGate, inputs: &PolicyInputs<'_>) -> (bool, Vec
             );
             (false, subjects, detail)
         }
-        GateKind::Freeze { .. } | GateKind::Cel { .. } | GateKind::Codeowners { .. } => {
-            (true, Vec::new(), "no condition".to_owned())
-        }
+        GateKind::Freeze { .. }
+        | GateKind::Cel { .. }
+        | GateKind::Codeowners { .. }
+        | GateKind::RequiredChecks { .. } => (true, Vec::new(), "no condition".to_owned()),
     }
 }
 
@@ -420,6 +432,71 @@ fn selected_releases<'a>(patterns: &[String], releases: &'a [PlanRelease]) -> Ve
                 .any(|pattern| crate::glob::matches_name(pattern, &release.package))
         })
         .collect()
+}
+
+/// The `required-checks` gate: every named check must be present in the
+/// checks report with a `success` conclusion. No report, an unparseable
+/// report, a missing check and a non-success conclusion all fail closed.
+fn checks_verdict(required: &[String], inputs: &PolicyInputs<'_>) -> (bool, Vec<String>, String) {
+    if required.is_empty() {
+        return (
+            false,
+            Vec::new(),
+            "the gate requires no check (an empty `checks` list can never pass)".to_owned(),
+        );
+    }
+    if inputs.releases.is_empty() {
+        return (true, Vec::new(), "no pending release to gate".to_owned());
+    }
+    let Some(text) = inputs.checks else {
+        return (
+            false,
+            Vec::new(),
+            "no checks report was given — pass one with `--checks-file <PATH>`".to_owned(),
+        );
+    };
+    let report = match crate::checks::parse(text) {
+        Ok(report) => report,
+        Err(reason) => {
+            return (
+                false,
+                Vec::new(),
+                format!("the checks report does not parse: {reason}"),
+            );
+        }
+    };
+    let mut failed: Vec<String> = Vec::new();
+    let mut subjects: Vec<String> = Vec::new();
+    for name in required {
+        match crate::checks::find(&report, name) {
+            Some(check) if crate::checks::is_success(&check.conclusion) => {}
+            Some(check) => {
+                failed.push(format!("{name} ({})", check.conclusion.trim()));
+                subjects.push(name.clone());
+            }
+            None => {
+                failed.push(format!("{name} (missing)"));
+                subjects.push(name.clone());
+            }
+        }
+    }
+    if failed.is_empty() {
+        return (
+            true,
+            Vec::new(),
+            format!("{} required check(s) succeeded", required.len()),
+        );
+    }
+    subjects.sort_unstable();
+    (
+        false,
+        subjects,
+        format!(
+            "{} required check(s) did not succeed: {}",
+            failed.len(),
+            failed.join(", ")
+        ),
+    )
 }
 
 /// The `codeowners` gate: every selected pending release's manifest
@@ -1049,6 +1126,7 @@ mod tests {
             package_manifests: &manifests,
             releases: &releases,
             codeowners,
+            checks: None,
             now_unix: 0,
         };
         let owned = evaluate_with(
@@ -1115,5 +1193,82 @@ mod tests {
             !unknown_manifest.passed,
             "a selected release with no manifest path fails closed: {unknown_manifest:?}"
         );
+    }
+
+    #[test]
+    fn a_required_checks_gate_reads_the_report_and_fails_closed() {
+        let gate = PolicyGate {
+            id: "ci".to_owned(),
+            kind: GateKind::RequiredChecks {
+                checks: vec!["test".to_owned(), "clippy".to_owned()],
+            },
+        };
+        let release = PlanRelease {
+            package: "core".to_owned(),
+            ecosystem: "cargo".to_owned(),
+            from: "1.0.0".to_owned(),
+            to: "1.1.0".to_owned(),
+            bump: Bump::Minor,
+            tag: "core-v1.1.0".to_owned(),
+            reasons: Vec::new(),
+            changelog: None,
+            publish: None,
+        };
+        let releases = [release];
+        let inputs = |checks: Option<&'static str>| PolicyInputs {
+            workspace_packages: &["core"],
+            package_manifests: &[],
+            releases: &releases,
+            codeowners: None,
+            checks,
+            now_unix: 0,
+        };
+        let ok = evaluate_with(
+            std::slice::from_ref(&gate),
+            &inputs(Some(
+                r#"{"schema":"halyard-checks/v1","checks":[
+                    {"name":"test","conclusion":"success"},
+                    {"name":"clippy","conclusion":"SUCCESS"}]}"#,
+            )),
+        );
+        assert!(ok.passed, "{ok:?}");
+        let failed = evaluate_with(
+            std::slice::from_ref(&gate),
+            &inputs(Some(
+                r#"{"checks":[{"name":"test","conclusion":"success"},
+                    {"name":"clippy","conclusion":"failure"}]}"#,
+            )),
+        );
+        assert!(!failed.passed);
+        assert_eq!(
+            failed.gates.first().map(|g| g.subjects.clone()),
+            Some(vec!["clippy".to_owned()])
+        );
+        let missing = evaluate_with(
+            std::slice::from_ref(&gate),
+            &inputs(Some(
+                r#"{"checks":[{"name":"test","conclusion":"success"}]}"#,
+            )),
+        );
+        assert!(!missing.passed, "a missing required check fails");
+        assert!(
+            missing
+                .gates
+                .first()
+                .is_some_and(|g| g.detail.contains("clippy (missing)")),
+            "{missing:?}"
+        );
+        let no_report = evaluate_with(std::slice::from_ref(&gate), &inputs(None));
+        assert!(!no_report.passed, "no checks report fails closed");
+        let broken = evaluate_with(std::slice::from_ref(&gate), &inputs(Some("nope")));
+        assert!(!broken.passed, "an unparseable report fails closed");
+        let idle = evaluate_with(
+            std::slice::from_ref(&gate),
+            &PolicyInputs {
+                releases: &[],
+                ..inputs(None)
+            },
+        );
+        assert!(idle.passed, "nothing pending: nothing to gate");
     }
 }

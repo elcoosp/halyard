@@ -28,7 +28,7 @@ The `halyard` shell's wired commands. Every effect-carrying command supports
 
 | Command | Purpose |
 |---|---|
-| `check` | lint the PR title (`--pr-title`) and pending commits (`--commits`); `--exit-code` exits 3 when a release is pending; `--comment` posts the verdict to the PR; `--gates` evaluates the `[[policy]]` release gates (freeze/min-bump/max-bump/hold) against the pending plan and the clock in the human, `halyard-policy/v1` JSON and GHA formats, exiting 1 when any gate fails (M12 step 1, ADR-0068) |
+| `check` | lint the PR title (`--pr-title`) and pending commits (`--commits`); `--exit-code` exits 3 when a release is pending; `--comment` posts the verdict to the PR; `--gates` evaluates the `[[policy]]` release gates (freeze/min-bump/max-bump/hold, plus cel, codeowners and required-checks — with `--checks-file <PATH>` for the `halyard-checks/v1` report) against the pending plan and the clock in the human, `halyard-policy/v1` JSON and GHA formats, exiting 1 when any gate fails (M12 steps 1–4, ADR-0068/0069/0070/0071) |
 | `action [--mode auto\|pr\|release\|plan\|check] [--dry] [--plan-out PATH]` | the GitHub Action surface: the §12 outputs and job summary over the action-output seam |
 | `fetch` | smart minimal fetch: probes the remote, fetches only the refs the release bases need (a shallow clone stays shallow) |
 | `bench` | time the planning pipeline stages over the current repository (a measurement, never a gate) |

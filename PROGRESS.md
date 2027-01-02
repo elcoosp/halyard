@@ -4366,3 +4366,26 @@ Status values: `not started` / `partial` / `done` / `blocked`.
 - **Still open, recorded.** The approval state itself (who approved),
   required checks and the vulnerability scan stay the network-bound M12
   items.
+
+### 2027-01-02 — M12 step 4: declarative required-checks gate (ADR-0071)
+
+- **The report (`halyard_core::checks`).** The stable
+  `halyard-checks/v1` document
+  (`{"schema": …, "checks": [{"name": …, "conclusion": …}]}`), parsed
+  fail-closed (not the documented shape is an error the gate reports);
+  only the exact conclusion `success` (case-insensitive) passes.
+- **The gate (`kind = "required-checks"`, `checks`).** A non-empty,
+  duplicate-free `checks` list and nothing else (a `packages`/`min`/
+  `max`/`start`/`end`/`expr`/`file` on it refuses `E-CFG-POLICY`, and a
+  `checks` list on any other kind too). No pending release → pass; a
+  pending release with no report → fail closed (the detail names
+  `--checks-file`); an unparseable report, a missing check or a
+  non-`success` conclusion → fail with the offenders as subjects.
+- **The CLI input**: `halyard check --gates --checks-file <PATH>`
+  (requires `--gates`; an unreadable file refuses `E-CLI-GATES`).
+- **Tests.** 2 report unit tests, 1 policy test (pass / failed / missing
+  / no report / unparseable / nothing pending), 5 config resolve tests,
+  4 CLI e2e (pass, failed+missing, no report, unreadable file).
+- **Still open, recorded.** Fetching check state from the forge, the
+  approval state and the vulnerability scan stay the network-bound M12
+  items.

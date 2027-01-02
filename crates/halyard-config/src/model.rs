@@ -59,7 +59,7 @@ pub struct PolicyCfg {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub id: Option<String>,
     /// Gate kind: `freeze` | `min-bump` | `max-bump` | `hold` | `cel` |
-    /// `codeowners`.
+    /// `codeowners` | `required-checks`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kind: Option<PolicyKindCfg>,
     /// Freeze window start, RFC 3339 UTC (`YYYY-MM-DDTHH:MM:SSZ`).
@@ -84,6 +84,10 @@ pub struct PolicyCfg {
     /// repo's documented lookup order applies when it is omitted.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub file: Option<String>,
+    /// The required check names (`required-checks`, M12 step 4,
+    /// ADR-0071).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub checks: Vec<String>,
 }
 
 /// The `[[policy]] kind` values (kebab-case in the config).
@@ -103,6 +107,8 @@ pub enum PolicyKindCfg {
     Cel,
     /// Selected pending releases must have a CODEOWNER.
     Codeowners,
+    /// The named checks must all have succeeded.
+    RequiredChecks,
 }
 
 /// `[repo]` section.

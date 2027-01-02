@@ -1539,3 +1539,110 @@ file = ".github/CODEOWNERS"
         "the reason names the kind's fields: {error}"
     );
 }
+
+// ---------------------------------------------------------------------------
+// M12 step 4 (ADR-0071): the `required-checks` gate — a non-empty,
+// duplicate-free `checks` list and nothing else.
+// ---------------------------------------------------------------------------
+
+#[test]
+fn a_required_checks_gate_resolves_its_check_list() -> Result<(), Box<dyn Error>> {
+    let src = r#"
+[[policy]]
+id = "ci"
+kind = "required-checks"
+checks = ["cargo test (ubuntu-latest)", "clippy"]
+"#;
+    let resolved = resolve(&[Layer::Defaults, Layer::File(policy_config(src)?)])?;
+    let gate = resolved.policy_gates.first().ok_or("one gate")?;
+    assert!(
+        matches!(&gate.kind, halyard_core::policy::GateKind::RequiredChecks { checks }
+            if checks == &vec!["cargo test (ubuntu-latest)".to_owned(), "clippy".to_owned()]),
+        "the check list rides the gate: {:?}",
+        gate.kind
+    );
+    Ok(())
+}
+
+#[test]
+fn a_required_checks_gate_without_checks_refuses() {
+    let src = r#"
+[[policy]]
+id = "ci"
+kind = "required-checks"
+"#;
+    let error = resolve(&[
+        Layer::Defaults,
+        Layer::File(policy_config(src).expect("parses")),
+    ])
+    .expect_err("an empty check list refuses");
+    assert_eq!(error.code(), "E-CFG-POLICY");
+    assert!(
+        error
+            .to_string()
+            .contains("`checks` must name at least one required check"),
+        "the reason names the missing list: {error}"
+    );
+}
+
+#[test]
+fn a_required_checks_gate_with_a_duplicate_check_refuses() {
+    let src = r#"
+[[policy]]
+id = "ci"
+kind = "required-checks"
+checks = ["clippy", "clippy"]
+"#;
+    let error = resolve(&[
+        Layer::Defaults,
+        Layer::File(policy_config(src).expect("parses")),
+    ])
+    .expect_err("a duplicate check refuses");
+    assert_eq!(error.code(), "E-CFG-POLICY");
+    assert!(
+        error.to_string().contains("duplicate `checks` entry"),
+        "the reason names the duplicate: {error}"
+    );
+}
+
+#[test]
+fn a_required_checks_gate_with_packages_refuses() {
+    let src = r#"
+[[policy]]
+id = "ci"
+kind = "required-checks"
+checks = ["clippy"]
+packages = ["core-*"]
+"#;
+    let error = resolve(&[
+        Layer::Defaults,
+        Layer::File(policy_config(src).expect("parses")),
+    ])
+    .expect_err("a required-checks gate with a selector refuses");
+    assert_eq!(error.code(), "E-CFG-POLICY");
+    assert!(
+        error.to_string().contains("takes only `checks`"),
+        "the reason names the kind's fields: {error}"
+    );
+}
+
+#[test]
+fn a_hold_gate_with_checks_refuses() {
+    let src = r#"
+[[policy]]
+id = "pinned"
+kind = "hold"
+packages = ["pinned-*"]
+checks = ["clippy"]
+"#;
+    let error = resolve(&[
+        Layer::Defaults,
+        Layer::File(policy_config(src).expect("parses")),
+    ])
+    .expect_err("a hold gate with checks refuses");
+    assert_eq!(error.code(), "E-CFG-POLICY");
+    assert!(
+        error.to_string().contains("takes only `packages`"),
+        "the reason names the kind's fields: {error}"
+    );
+}

@@ -829,7 +829,12 @@ fn policy_kind_of(
     let expression = entry.expr.is_some();
     match kind {
         PolicyKindCfg::Freeze => {
-            if !packages.is_empty() || bounded || expression || entry.file.is_some() {
+            if !packages.is_empty()
+                || bounded
+                || expression
+                || entry.file.is_some()
+                || !entry.checks.is_empty()
+            {
                 return Err(policy_fail(
                     label,
                     "a freeze gate takes only `start`/`end` (no `packages`/`min`/`max`/`expr`/`file`)",
@@ -838,7 +843,12 @@ fn policy_kind_of(
             freeze_kind_of(entry, label)
         }
         PolicyKindCfg::Cel => {
-            if !packages.is_empty() || timed || bounded || entry.file.is_some() {
+            if !packages.is_empty()
+                || timed
+                || bounded
+                || entry.file.is_some()
+                || !entry.checks.is_empty()
+            {
                 return Err(policy_fail(
                     label,
                     "a cel gate takes only `expr` (no `packages`/`start`/`end`/`min`/`max`)",
@@ -863,7 +873,51 @@ fn policy_kind_of(
             selector_kind_of(entry, label, kind, packages)
         }
         PolicyKindCfg::Codeowners => codeowners_kind_of(entry, label, packages),
+        PolicyKindCfg::RequiredChecks => required_checks_kind_of(entry, label),
     }
+}
+
+/// The `required-checks` gate (M12 step 4, ADR-0071): a non-empty,
+/// duplicate-free `checks` list and nothing else.
+fn required_checks_kind_of(
+    entry: &crate::model::PolicyCfg,
+    label: &str,
+) -> Result<halyard_core::policy::GateKind, ConfigError> {
+    if !entry.packages.is_empty()
+        || entry.start.is_some()
+        || entry.end.is_some()
+        || entry.min.is_some()
+        || entry.max.is_some()
+        || entry.expr.is_some()
+        || entry.file.is_some()
+    {
+        return Err(policy_fail(
+            label,
+            "a required-checks gate takes only `checks`",
+        ));
+    }
+    let checks: Vec<String> = entry
+        .checks
+        .iter()
+        .map(|check| check.trim().to_owned())
+        .collect();
+    if checks.is_empty() {
+        return Err(policy_fail(
+            label,
+            "`checks` must name at least one required check",
+        ));
+    }
+    if checks.iter().any(String::is_empty) {
+        return Err(policy_fail(
+            label,
+            "`checks` entries must be non-empty names",
+        ));
+    }
+    let unique: std::collections::BTreeSet<&String> = checks.iter().collect();
+    if unique.len() != checks.len() {
+        return Err(policy_fail(label, "duplicate `checks` entry"));
+    }
+    Ok(halyard_core::policy::GateKind::RequiredChecks { checks })
 }
 
 /// The `codeowners` gate (M12 step 3, ADR-0070): `packages` selects the
@@ -921,7 +975,7 @@ fn selector_kind_of(
         BumpLevel::Major => Bump::Major,
     };
     let timed = entry.start.is_some() || entry.end.is_some();
-    let expression = entry.expr.is_some() || entry.file.is_some();
+    let expression = entry.expr.is_some() || entry.file.is_some() || !entry.checks.is_empty();
     if timed || expression {
         let what = match kind {
             PolicyKindCfg::MinBump => "a min-bump gate takes only `packages` and `min`",

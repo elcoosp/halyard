@@ -15,15 +15,20 @@ cannot be read for the freeze windows.
   that tested nothing is not a pass, so the shell refuses instead of
   reporting green;
 - the system clock sits before the Unix epoch (a broken clock cannot
-  place a freeze window).
+  place a freeze window);
+- `--checks-file` names a path that cannot be read (a missing file, a
+  directory, a permission refusal) — the report must be a readable
+  `halyard-checks/v1` document.
 
 ## Fix
 
 Add at least one `[[policy]]` gate to `halyard.toml` (see
-`docs/errors/E-CFG-POLICY.md` for the entry grammar), then re-run.
+`docs/errors/E-CFG-POLICY.md` for the entry grammar), or pass a readable
+`--checks-file` report, then re-run.
 
 ## Command
 
 ```bash
 halyard check --gates
+halyard check --gates --checks-file checks.json
 ```

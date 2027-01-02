@@ -450,6 +450,18 @@ document, otherwise `.github/CODEOWNERS`, `CODEOWNERS` or
 `docs/CODEOWNERS` is read) and fails closed when the document is
 missing, unparseable, or leaves a path unowned.
 
+A `required-checks` gate (M12 step 4, ADR-0071) names the CI checks a
+release requires (`checks = ["cargo test (ubuntu-latest)", "clippy"]`)
+and judges the report passed with `--checks-file <PATH>` — a
+`halyard-checks/v1` document (`{"schema": "halyard-checks/v1",
+"checks": [{"name": ..., "conclusion": "success"}]}`). A missing check,
+a non-`success` conclusion, no report or an unparseable one fails
+closed:
+
+```bash
+halyard check --gates --checks-file checks.json
+```
+
 Each gate reports a verdict with its subjects in the human,
 `halyard-policy/v1` JSON and GHA formats; a selector matching no
 workspace package fails closed (`E-CFG-POLICY` on a malformed entry,

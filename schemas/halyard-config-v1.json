@@ -370,6 +370,13 @@
     "PolicyCfg": {
       "description": "One `[[policy]]` release gate (M12 step 1, ADR-0068): a declarative\ngate over the pending plan, validated into a\n[`halyard_core::policy::PolicyGate`] at resolve time.",
       "properties": {
+        "checks": {
+          "description": "The required check names (`required-checks`, M12 step 4,\nADR-0071).",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
         "end": {
           "description": "Freeze window end, RFC 3339 UTC (`YYYY-MM-DDTHH:MM:SSZ`).",
           "type": [
@@ -407,7 +414,7 @@
               "type": "null"
             }
           ],
-          "description": "Gate kind: `freeze` | `min-bump` | `max-bump` | `hold` | `cel` |\n`codeowners`."
+          "description": "Gate kind: `freeze` | `min-bump` | `max-bump` | `hold` | `cel` |\n`codeowners` | `required-checks`."
         },
         "max": {
           "anyOf": [
@@ -479,6 +486,11 @@
         {
           "const": "codeowners",
           "description": "Selected pending releases must have a CODEOWNER.",
+          "type": "string"
+        },
+        {
+          "const": "required-checks",
+          "description": "The named checks must all have succeeded.",
           "type": "string"
         }
       ]

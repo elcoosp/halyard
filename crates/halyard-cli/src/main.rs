@@ -302,6 +302,12 @@ enum Command {
             conflicts_with_all = ["commits", "pr_title", "comment", "exit_code"]
         )]
         gates: bool,
+        /// The checks report (`halyard-checks/v1` JSON) the
+        /// `required-checks` gates judge (M12 step 4, ADR-0071); the
+        /// report is a value the gate reads, so a missing or unreadable
+        /// report fails closed.
+        #[arg(long, value_name = "PATH", requires = "gates")]
+        checks_file: Option<std::path::PathBuf>,
     },
     /// The affected-package selector (§16.3, M10 step 1, ADR-0032): the
     /// packages a change touches — directly (pending commits since the
@@ -832,6 +838,7 @@ fn run(cli: &Cli, profiler: &mut Profiler) -> Result<ExitCode, CliError> {
             comment,
             exit_code,
             gates,
+            checks_file,
         } => cmd_check(
             cli,
             profiler,
@@ -841,6 +848,7 @@ fn run(cli: &Cli, profiler: &mut Profiler) -> Result<ExitCode, CliError> {
                 comment: *comment,
                 exit_code: *exit_code,
             },
+            checks_file.as_deref(),
         ),
         Command::Status => {
             cmd_status(cli, profiler)?;
@@ -4365,6 +4373,7 @@ fn cmd_check(
     profiler: &mut Profiler,
     pr_title: Option<&str>,
     flags: CheckFlags,
+    checks_file: Option<&std::path::Path>,
 ) -> Result<ExitCode, CliError> {
     // The comment mode needs a verdict to post — refused fail-closed
     // before any forge contact (the fix names the missing flag).
@@ -4380,7 +4389,7 @@ fn cmd_check(
     let pending = !plan.releases.is_empty();
     let plan_config: PlanConfig = context.config.plan_config();
     if matches!(flags.mode, CheckMode::Gates) {
-        return render_policy_gates(cli, &context, &plan);
+        return render_policy_gates(cli, &context, &plan, checks_file);
     }
     if matches!(flags.mode, CheckMode::Commits) {
         let rows = check::pending_commit_rows(
@@ -4439,6 +4448,7 @@ fn render_policy_gates(
     cli: &Cli,
     context: &Context,
     plan: &halyard_core::Plan,
+    checks_file: Option<&std::path::Path>,
 ) -> Result<ExitCode, CliError> {
     if context.config.policy_gates.is_empty() {
         return Err(CliError::new(
@@ -4465,6 +4475,20 @@ fn render_policy_gates(
         })
         .collect();
     let codeowners = read_codeowners(&context.config.policy_gates);
+    let checks = checks_file
+        .map(|path| {
+            std::fs::read_to_string(path).map_err(|error| {
+                CliError::new(
+                    "E-CLI-GATES",
+                    format!(
+                        "cannot read the checks report {}: {error} — pass a readable \
+                         halyard-checks/v1 document (E-CLI-GATES)",
+                        path.display()
+                    ),
+                )
+            })
+        })
+        .transpose()?;
     let now_unix = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_err(|error| {
@@ -4481,6 +4505,7 @@ fn render_policy_gates(
             package_manifests: &manifests,
             releases: &plan.releases,
             codeowners: codeowners.as_deref(),
+            checks: checks.as_deref(),
             now_unix,
         },
     );
