@@ -336,6 +336,10 @@ pub struct RestCheckRun {
 /// The check-runs list response.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Deserialize)]
 pub struct RestCheckRuns {
+    /// The total number of runs across all pages, when the response
+    /// carries it.
+    #[serde(default)]
+    pub total_count: Option<usize>,
     /// The reported runs.
     #[serde(default)]
     pub check_runs: Vec<RestCheckRun>,

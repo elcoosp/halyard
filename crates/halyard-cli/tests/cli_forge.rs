@@ -556,6 +556,49 @@ fn check_gates_from_forge_surfaces_the_forge_refusal() -> Result<(), BoxError> {
     Ok(())
 }
 
+/// A check-runs page body: `rows` runs, a reported `total_count`.
+fn check_runs_page(rows: &[(&str, &str)], total: usize) -> String {
+    let runs: Vec<serde_json::Value> = rows
+        .iter()
+        .map(|(name, conclusion)| {
+            serde_json::json!({
+                "name": name,
+                "status": "completed",
+                "conclusion": conclusion,
+            })
+        })
+        .collect();
+    serde_json::json!({ "total_count": total, "check_runs": runs }).to_string()
+}
+
+/// The check-runs walk crosses pages: a full first page (100 runs, none
+/// of them the required `clippy`) is followed by the second page that
+/// carries the failing check — the gate sees it and fails.
+#[test]
+fn check_gates_from_forge_walks_every_check_run_page() -> Result<(), BoxError> {
+    let fx = gates_forge_workspace("gates-forge-pages", "\"clippy\"")?;
+    let first_names: Vec<String> = (0..100).map(|index| format!("job-{index}")).collect();
+    let first_rows: Vec<(&str, &str)> = first_names
+        .iter()
+        .map(|name| (name.as_str(), "success"))
+        .collect();
+    let (_forge, api, server) = FakeForge::new(vec![
+        (200, check_runs_page(&first_rows, 101)),
+        (200, check_runs_page(&[("clippy", "failure")], 101)),
+    ])?;
+    let (code, out) = run_gates_from_forge(&fx, &api)?;
+    server.join().expect("the fake forge served both pages");
+    assert_eq!(
+        code, 1,
+        "the second page's failing check fails the gate: {out}"
+    );
+    assert!(
+        out.contains("clippy (failure)"),
+        "the failing check from page two is named: {out}"
+    );
+    Ok(())
+}
+
 #[test]
 fn check_gates_from_forge_without_credentials_declines() -> Result<(), BoxError> {
     let fx = gates_forge_workspace("gates-forge-no-creds", "\"test\"")?;

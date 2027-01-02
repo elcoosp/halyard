@@ -52,5 +52,7 @@ through a seam, never straight into a pure engine (I5).
 - The required-checks gate can judge live forge state with no change to
   the pure engine, and the same test suite covers the seam offline
   (memory forge) and end to end over loopback.
-- The check-runs response is one page of 100: a repository with more
-  runs per commit needs pagination, recorded here as the seam's limit.
+- **The check-runs walk is paginated**: `per_page=100&page=N` until a
+  short page ends the walk or the response's `total_count` is covered,
+  bounded at 50 pages (a longer list refuses with a transport error
+  rather than looping). Verified against a two-page loopback response.

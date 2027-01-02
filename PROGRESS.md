@@ -4433,6 +4433,11 @@ Status values: `not started` / `partial` / `done` / `blocked`.
   non-2xx mapping returning an empty list, the governor forwarding
   without a budget assertion) closed by a core assertion, a 404 CLI
   case and a governor test.
-- **Recorded limit.** One page of 100 check runs (pagination open); the
-  approval state and the vulnerability scan stay the network-bound M12
-  items.
+- **Pagination.** The GitHub adapter now walks `per_page=100&page=N`
+  until a short page ends the walk or the response's `total_count` is
+  covered, bounded at 50 pages (a longer list refuses as a transport
+  error). Test: a two-page loopback script (100 passing runs, then the
+  failing `clippy` on page two) fails the gate — mutation-checked by the
+  walk's page loop.
+- **Recorded limit.** The approval state and the vulnerability scan stay
+  the network-bound M12 items.

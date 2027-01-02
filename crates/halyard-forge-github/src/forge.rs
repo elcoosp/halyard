@@ -680,8 +680,11 @@ impl<T: HttpTransport> Forge for GitHubRestForge<T> {
         &self,
         reference: &str,
     ) -> Result<Vec<halyard_core::checks::CheckResult>, ForgeError> {
-        // The list's page size (the GitHub check-runs API caps at 100).
+        // The list's page size (the GitHub check-runs API caps at 100)
+        // and the walk's page cap: a report past 50 pages (5 000 runs)
+        // refuses rather than looping forever on a pathological walk.
         const PAGE: usize = 100;
+        const MAX_PAGES: u32 = 50;
         let mut state = self.state();
         let reference = reference.trim();
         if reference.is_empty() {
@@ -689,24 +692,42 @@ impl<T: HttpTransport> Forge for GitHubRestForge<T> {
                 "the check-runs probe needs a commit, branch or tag reference",
             ));
         }
-        let path = format!(
-            "{}/commits/{}/check-runs?per_page={PAGE}",
-            self.endpoint.repo_prefix(),
-            wire::encode_path_segment(reference)
-        );
-        let headers = self.headers(&mut state)?;
-        let request = HttpRequest {
-            method: "GET",
-            url: self.endpoint.url(&path),
-            headers,
-            body: None,
-        };
-        let response = self.call(&mut state, "GET", request)?;
-        if !(200..300).contains(&response.status) {
-            return Err(Self::map_status(&response, "the check-runs probe"));
+        let encoded = wire::encode_path_segment(reference);
+        let mut rows: Vec<halyard_core::checks::CheckResult> = Vec::new();
+        let mut page = 1_u32;
+        loop {
+            let path = format!(
+                "{}/commits/{encoded}/check-runs?per_page={PAGE}&page={page}",
+                self.endpoint.repo_prefix(),
+            );
+            let headers = self.headers(&mut state)?;
+            let request = HttpRequest {
+                method: "GET",
+                url: self.endpoint.url(&path),
+                headers,
+                body: None,
+            };
+            let response = self.call(&mut state, "GET", request)?;
+            if !(200..300).contains(&response.status) {
+                return Err(Self::map_status(&response, "the check-runs probe"));
+            }
+            let runs = wire::parse_check_runs(&response.body)?;
+            let got = runs.check_runs.len();
+            rows.extend(wire::check_results(&runs));
+            // A short page ends the walk; the reported total ends it
+            // too (a total that fits one page cannot have a next one).
+            let covered = runs.total_count.is_some_and(|total| rows.len() >= total);
+            if got < PAGE || covered {
+                return Ok(rows);
+            }
+            if page >= MAX_PAGES {
+                return Err(ForgeError::transport(format!(
+                    "the check-runs list is longer than {MAX_PAGES} pages of {PAGE} — \
+                     the walk refuses rather than looping"
+                )));
+            }
+            page += 1;
         }
-        let runs = wire::parse_check_runs(&response.body)?;
-        Ok(wire::check_results(&runs))
     }
 
     fn upsert_pr_comment(&self, spec: &CommentSpec) -> Result<PrComment, ForgeError> {
