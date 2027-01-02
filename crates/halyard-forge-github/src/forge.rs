@@ -731,28 +731,44 @@ impl<T: HttpTransport> Forge for GitHubRestForge<T> {
     }
 
     fn pr_reviews(&self, number: u64) -> Result<Vec<halyard_core::approvals::Review>, ForgeError> {
-        // The reviews list caps at 100 per page; a PR with more than one
-        // page of reviews is rare enough that the first page is the
-        // documented read (the walk of check runs is the paginated one).
+        // The reviews list caps at 100 per page and the API returns
+        // them chronologically: a later withdrawal of an approval sits
+        // on a later page, so the walk covers every page (bounded).
         const PAGE: usize = 100;
+        const MAX_PAGES: u32 = 50;
         let mut state = self.state();
-        let path = format!(
-            "{}/pulls/{number}/reviews?per_page={PAGE}",
-            self.endpoint.repo_prefix()
-        );
-        let headers = self.headers(&mut state)?;
-        let request = HttpRequest {
-            method: "GET",
-            url: self.endpoint.url(&path),
-            headers,
-            body: None,
-        };
-        let response = self.call(&mut state, "GET", request)?;
-        if !(200..300).contains(&response.status) {
-            return Err(Self::map_status(&response, "the reviews probe"));
+        let mut rows: Vec<halyard_core::approvals::Review> = Vec::new();
+        let mut page = 1_u32;
+        loop {
+            let path = format!(
+                "{}/pulls/{number}/reviews?per_page={PAGE}&page={page}",
+                self.endpoint.repo_prefix()
+            );
+            let headers = self.headers(&mut state)?;
+            let request = HttpRequest {
+                method: "GET",
+                url: self.endpoint.url(&path),
+                headers,
+                body: None,
+            };
+            let response = self.call(&mut state, "GET", request)?;
+            if !(200..300).contains(&response.status) {
+                return Err(Self::map_status(&response, "the reviews probe"));
+            }
+            let reviews = wire::parse_reviews(&response.body)?;
+            let got = reviews.len();
+            rows.extend(wire::review_rows(&reviews));
+            if got < PAGE {
+                return Ok(rows);
+            }
+            if page >= MAX_PAGES {
+                return Err(ForgeError::transport(format!(
+                    "the reviews list is longer than {MAX_PAGES} pages of {PAGE} — \
+                     the walk refuses rather than looping"
+                )));
+            }
+            page += 1;
         }
-        let reviews = wire::parse_reviews(&response.body)?;
-        Ok(wire::review_rows(&reviews))
     }
 
     fn upsert_pr_comment(&self, spec: &CommentSpec) -> Result<PrComment, ForgeError> {

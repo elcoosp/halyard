@@ -621,7 +621,8 @@ pub fn encode_path_segment(segment: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::{
-        check_results, encode_path_segment, error_codes, parse_check_runs, server_message,
+        check_results, encode_path_segment, error_codes, parse_check_runs, parse_reviews,
+        review_rows, server_message,
     };
 
     #[test]
@@ -647,6 +648,26 @@ mod tests {
             "a null conclusion reads as pending"
         );
         assert!(parse_check_runs("not json").is_err());
+        let reviews = parse_reviews(
+            r#"[{"user":{"login":"lead"},"state":"APPROVED"},
+                {"user":{"login":"bob"},"state":"CHANGES_REQUESTED"},
+                {"user":null,"state":"COMMENTED"},
+                {"user":{"login":"carol"},"state":"COMMENTED"}]"#,
+        )
+        .expect("the documented shape parses");
+        let rows = review_rows(&reviews);
+        assert_eq!(
+            rows.iter()
+                .map(|row| (row.author.as_str(), row.state.as_str()))
+                .collect::<Vec<_>>(),
+            vec![
+                ("@lead", "approved"),
+                ("@bob", "changes_requested"),
+                ("@carol", "commented"),
+            ],
+            "the login reads as @login and the state normalizes; a null user is dropped"
+        );
+        assert!(parse_reviews("{}").is_err());
         let null_name = parse_check_runs(
             r#"{"check_runs":[{"name":null,"status":"completed","conclusion":"success"}]}"#,
         )

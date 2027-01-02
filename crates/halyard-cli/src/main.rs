@@ -4496,7 +4496,8 @@ fn render_policy_gates(
         return Err(CliError::new(
             "E-CLI-GATES",
             "`check --gates` found no `[[policy]]` gates to evaluate — add at least one gate \
-             (freeze | min-bump | max-bump | hold | cel | codeowners) to halyard.toml \
+             (freeze | min-bump | max-bump | hold | cel | codeowners | required-checks | \
+             approvals) to halyard.toml \
              (fail-closed: a gate that tests nothing is not a pass)",
         ));
     }

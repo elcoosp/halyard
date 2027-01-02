@@ -621,3 +621,26 @@ fn check_runs_rides_the_governor_as_a_budgeted_read() {
         forge.calls()
     );
 }
+
+#[test]
+fn pr_reviews_rides_the_governor_as_a_budgeted_read() {
+    let forge = MemoryForge::new();
+    forge.set_reviews(vec![halyard_core::approvals::Review::new(
+        "@lead", "approved",
+    )]);
+    let (clock, sleeper, _script) = scripted_time(0);
+    let governor = Governor::new(&forge, GovernorPolicy::default(), clock, sleeper);
+    let reviews = governor
+        .pr_reviews(7)
+        .unwrap_or_else(|e| unreachable!("the seeded review comes back: {e}"));
+    assert_eq!(reviews.len(), 1);
+    assert_eq!(governor.spent(), 1, "the reviews read is a budgeted call");
+    assert!(
+        forge
+            .calls()
+            .iter()
+            .any(|record| record.method == "pr_reviews"),
+        "the adapter recorded the call: {:?}",
+        forge.calls()
+    );
+}

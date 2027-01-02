@@ -4464,6 +4464,20 @@ Status values: `not started` / `partial` / `done` / `blocked`.
   withdrawn / no report / nothing pending / team owner), 2 config
   resolve tests, 1 CLI e2e over the loopback mock forge (pass and a
   non-owner approval failing).
-- **Recorded limits.** Team-owner membership and review pagination past
-  100 reviews; the vulnerability scan stays the last network-bound M12
-  item.
+- **Blind review (fresh particle-1 subagent, /tmp clone, adversarial
+  repros + mutation checks), fixed in the follow-up commit.** 1 medium +
+  2 low defects caught before landing: (1) medium — the reviews read was
+  one page of 100 in chronological order, so a withdrawal on page two
+  was invisible and the gate passed on a withdrawn approval (now the
+  walk pages like the check-runs walk, bounded at 50 pages); (2) low — a
+  later `COMMENTED` review withdrew an approval, where the forge's own
+  semantics leave it standing (only `changes_requested`/`dismissed` are
+  decisive now); (3) low — doc fixes (a docs-site typo, the gate list in
+  the E-CLI-GATES message, and the ADR's claims about all-owners and
+  email owners). Mutation pass: 8 of 14 caught; the 6 survivors
+  (multi-owner rules, unowned/missing manifest paths, the wire review
+  mapping, the governor's `pr_reviews` forward, a second selected
+  release, null-user rows) were closed by new policy, wire and governor
+  tests.
+- **Recorded limits.** Team-owner and email-owner resolution; the
+  vulnerability scan stays the last network-bound M12 item.

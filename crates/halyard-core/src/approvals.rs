@@ -85,17 +85,25 @@ pub fn render(reviews: &[Review]) -> String {
         .unwrap_or_else(|_| format!("{{\"schema\":\"{SCHEMA}\",\"reviews\":[]}}"))
 }
 
-/// The reviewers whose **latest** review is an approval (a later
-/// `changes_requested` withdraws an earlier approval, as the forge's
-/// review semantics say). Handles are lowered and stripped of a leading
-/// `@` so `@Alice` and `alice` name one reviewer.
+/// The reviewers whose **latest decisive** review is an approval: a
+/// later `changes_requested` or `dismissed` withdraws an earlier
+/// approval, while a plain comment (`commented`, `pending`) does not
+/// change the reviewer's standing — the forge's own review semantics.
+/// Handles are lowered and stripped of a leading `@` so `@Alice` and
+/// `alice` name one reviewer.
 #[must_use]
 pub fn approved_by(report: &ReviewReport) -> std::collections::BTreeSet<String> {
     let mut latest: BTreeMap<String, bool> = BTreeMap::new();
     for review in &report.reviews {
+        let state = review.state.trim();
+        let decisive = state.eq_ignore_ascii_case("approved")
+            || state.eq_ignore_ascii_case("changes_requested")
+            || state.eq_ignore_ascii_case("dismissed");
+        if !decisive {
+            continue;
+        }
         let handle = normalize(&review.author);
-        let approved = review.state.trim().eq_ignore_ascii_case("approved");
-        latest.insert(handle, approved);
+        latest.insert(handle, state.eq_ignore_ascii_case("approved"));
     }
     latest
         .into_iter()
@@ -155,6 +163,27 @@ mod tests {
         );
         assert!(!approved.contains("carol"), "a comment is not an approval");
         assert_eq!(normalize("@Alice"), "alice");
+
+        let commented_after = parse(
+            r#"{"reviews":[
+                {"author":"@lead","state":"approved"},
+                {"author":"@lead","state":"commented"}]}"#,
+        )
+        .expect("parses");
+        assert!(
+            approved_by(&commented_after).contains("lead"),
+            "a later comment leaves the approval standing (the forge's own rule)"
+        );
+        let dismissed = parse(
+            r#"{"reviews":[
+                {"author":"@lead","state":"approved"},
+                {"author":"@lead","state":"dismissed"}]}"#,
+        )
+        .expect("parses");
+        assert!(
+            !approved_by(&dismissed).contains("lead"),
+            "a dismissal withdraws the approval"
+        );
     }
 
     #[test]
