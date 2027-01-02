@@ -18,7 +18,10 @@ type BoxError = Box<dyn std::error::Error>;
 
 const CONFORMANCE: &str = include_str!("fixtures/conformance.wat");
 const IMPORTS: &str = include_str!("fixtures/imports.wat");
+const IMPORTS_OTHER: &str = include_str!("fixtures/imports-other.wat");
 const LOOP: &str = include_str!("fixtures/loop.wat");
+const START_LOOP: &str = include_str!("fixtures/start-loop.wat");
+const MEMORY_DECL: &str = "(memory (export \"memory\") 1)";
 
 fn host() -> Result<PluginHost, PluginError> {
     PluginHost::new()
@@ -160,5 +163,116 @@ fn a_file_on_disk_is_inspected_the_same_way() -> Result<(), BoxError> {
     let descriptor = host()?.inspect_file(&path)?;
     assert_eq!(descriptor.name, "conformance");
     let _ = std::fs::remove_dir_all(&dir);
+    Ok(())
+}
+
+#[test]
+fn a_non_wasi_import_is_refused_too() -> Result<(), BoxError> {
+    let error = host()?
+        .inspect(IMPORTS_OTHER.as_bytes())
+        .err()
+        .ok_or("any declared import must be refused")?;
+    assert_eq!(error.code(), CODE_CAP);
+    assert!(
+        error.message().contains("halyard:plugin/extra@0.1.0"),
+        "the refusal names the import: {}",
+        error.message()
+    );
+    Ok(())
+}
+
+#[test]
+fn an_instantiation_that_burns_the_fuel_budget_is_a_fuel_error() -> Result<(), BoxError> {
+    let error = host()?
+        .inspect(START_LOOP.as_bytes())
+        .err()
+        .ok_or("a spinning start function must be stopped")?;
+    assert_eq!(error.code(), CODE_FUEL, "{}", error.message());
+    Ok(())
+}
+
+#[test]
+fn a_small_fuel_budget_stops_a_conforming_plugin() -> Result<(), BoxError> {
+    // One unit cannot cover instantiate + four metadata calls.
+    let error = PluginHost::with_budgets(1, halyard_plugin_host::DEFAULT_MEMORY_BYTES)?
+        .inspect(CONFORMANCE.as_bytes())
+        .err()
+        .ok_or("a one-unit fuel budget must stop the guest")?;
+    assert_eq!(error.code(), CODE_FUEL, "{}", error.message());
+    Ok(())
+}
+
+#[test]
+fn a_memory_past_the_ceiling_is_refused() -> Result<(), BoxError> {
+    // 300 pages = 19.6 MiB, past the 16 MiB ceiling.
+    let big = CONFORMANCE.replace(MEMORY_DECL, "(memory (export \"memory\") 300)");
+    assert_ne!(big, CONFORMANCE);
+    let error = host()?
+        .inspect(big.as_bytes())
+        .err()
+        .ok_or("a memory past the ceiling must be refused")?;
+    assert_eq!(error.code(), CODE_CONTRACT, "{}", error.message());
+    Ok(())
+}
+
+#[test]
+fn a_table_past_the_ceiling_is_refused() -> Result<(), BoxError> {
+    let table = CONFORMANCE.replace(
+        MEMORY_DECL,
+        "(memory (export \"memory\") 1)\n    (table 20000000 funcref)",
+    );
+    assert_ne!(table, CONFORMANCE);
+    let error = host()?
+        .inspect(table.as_bytes())
+        .err()
+        .ok_or("a table past the ceiling must be refused")?;
+    assert_eq!(error.code(), CODE_CONTRACT, "{}", error.message());
+    Ok(())
+}
+
+#[test]
+fn a_padded_or_control_character_name_is_refused() -> Result<(), BoxError> {
+    // Same byte length as "conformance" (11) so the return area stays
+    // valid: ten characters plus a trailing space.
+    let padded = CONFORMANCE.replace("\"conformance\"", "\"conformanc \"");
+    assert_ne!(padded, CONFORMANCE);
+    let error = host()?
+        .inspect(padded.as_bytes())
+        .err()
+        .ok_or("a padded name must be refused")?;
+    assert_eq!(error.code(), CODE_CONTRACT, "{}", error.message());
+    // A newline inside an eleven-byte name ("evil\nplugin").
+    let control = CONFORMANCE.replace("\"conformance\"", "\"evil\\0aplugin\"");
+    assert_ne!(control, CONFORMANCE);
+    let error = host()?
+        .inspect(control.as_bytes())
+        .err()
+        .ok_or("a control-character name must be refused")?;
+    assert_eq!(error.code(), CODE_CONTRACT, "{}", error.message());
+    Ok(())
+}
+
+#[test]
+fn the_descriptor_json_uses_the_wit_kind_names() -> Result<(), BoxError> {
+    let descriptor = host()?.inspect(CONFORMANCE.as_bytes())?;
+    let value = serde_json::to_value(&descriptor)?;
+    assert_eq!(
+        value.get("api_version").and_then(|v| v.as_str()),
+        Some("0.1.0")
+    );
+    assert_eq!(
+        value.get("kinds"),
+        Some(&serde_json::json!(["adapter"])),
+        "{value}"
+    );
+    let kinds = serde_json::to_value([
+        PluginKind::Adapter,
+        PluginKind::ChangelogRenderer,
+        PluginKind::Policy,
+    ])?;
+    assert_eq!(
+        kinds,
+        serde_json::json!(["adapter", "changelog-renderer", "policy"])
+    );
     Ok(())
 }

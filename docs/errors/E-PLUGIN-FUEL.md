@@ -11,7 +11,8 @@ The plugin exhausted the host's deterministic budget.
 
 - the plugin burned its fuel budget (100 M instructions by default) —
   a loop that never returns is stopped here instead of hanging the
-  host;
+  host, in a start function at instantiation as much as inside a
+  metadata call;
 - the host could not install the fuel budget on its store (the engine
   was not configured to consume fuel).
 

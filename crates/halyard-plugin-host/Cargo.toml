@@ -15,5 +15,10 @@ wasmtime = { workspace = true }
 serde = { workspace = true }
 semver = { workspace = true }
 
+[dev-dependencies]
+# The descriptor's JSON form (the `--format json` document the CLI prints
+# and the kebab-case kind names).
+serde_json = { workspace = true }
+
 [lints]
 workspace = true

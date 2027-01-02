@@ -47,13 +47,16 @@ that proves a component satisfying the world is accepted.
 - **The host** (`PluginHost::inspect` / `inspect_file`): compile the
   component (`E-PLUGIN-LOAD`), refuse any declared import
   (`E-PLUGIN-CAP`, the refusal names the imports), instantiate against
-  a store whose resource limiter caps memory at 16 MiB and instances/
-  tables at 1, with `consume_fuel(true)` and a 100 M-instruction fuel
-  budget (`E-PLUGIN-FUEL` when the trap is out-of-fuel — a plugin
-  cannot spin on wall-clock time), then read the four metadata calls and
+  a store whose resource limiter caps the shape of every guest: one
+  linear memory of at most 16 MiB, one table of at most 10 000
+  elements, one instance, with `consume_fuel(true)` and a 100 M-
+  instruction fuel budget (`E-PLUGIN-FUEL` when an out-of-fuel trap
+  fires — inside a metadata call or in a start function at
+  instantiation; any other allocation refusal is
+  `E-PLUGIN-CONTRACT`), then read the four metadata calls and
   validate the descriptor (fail-closed):
-  - a blank name, a version that is not semver, or an empty kind list
-    is `E-PLUGIN-CONTRACT`;
+  - a blank, padded or control-character name, a version that is not
+    semver, or an empty kind list is `E-PLUGIN-CONTRACT`;
   - a declared `api-version` other than `0.1.0` is `E-PLUGIN-API`.
   A call that traps for another reason, or a component that does not
   export the interface, is `E-PLUGIN-CONTRACT`; an unreadable path is
@@ -80,7 +83,11 @@ that proves a component satisfying the world is accepted.
   and `Policy` interfaces, a JS/TS guest toolchain (`jco`), plugin
   discovery from config, and epoch-based interruption
   (`set_epoch_deadline`) — fuel metering already bounds a spinning
-  plugin deterministically.
+  plugin deterministically, but the budget is instruction count, not
+  wall-clock time: a loop that calls host helpers burns fuel far slower
+  than a bare spin, so a hostile guest can still cost tens of seconds
+  before the budget fires. Epoch interruption is the follow-up that
+  bounds wall-clock time.
 
 ## Consequences
 

@@ -15,7 +15,11 @@ it trapped, or the descriptor it declared is invalid.
 - a metadata call trapped (an `unreachable`, an out-of-bounds access, a
   memory growth the 16 MiB ceiling refused) — everything but the fuel
   budget, which is `E-PLUGIN-FUEL`;
-- the declared name is blank;
+- the guest's own allocation is past the sandbox ceiling at
+  instantiation: a linear memory larger than 16 MiB, a second memory,
+  a table past 10 000 elements, a second table or instance;
+- the declared name is blank, padded with whitespace or carries a
+  control character;
 - the declared version is not semver;
 - the declared kind list is empty.
 

@@ -4553,6 +4553,24 @@ Status values: `not started` / `partial` / `done` / `blocked`.
   index rows; the arch doc's crate tree and M9 as-built note; CLI
   reference + `halyard-cli` README command rows; README crate table
   (31 → 32 crates).
+- **Blind review (fresh particle-1 subagent, /tmp clone, adversarial
+  probes + mutation pass), fixed in the follow-up commit.** 2 medium
+  defects caught before landing: (1) the memory ceiling was bypassable
+  — `StoreLimits::memory_size` is per-memory and table elements were
+  unbounded, so a 20 M-element table was accepted (185 MB RSS); the
+  store now also caps `memories(1)`, `tables(1)` and `table_elements`
+  at 10 000 (tests for the oversized memory and the table blow-up);
+  (2) an out-of-fuel trap during instantiation (a spinning start
+  function) was reported as `E-PLUGIN-CONTRACT`, not `E-PLUGIN-FUEL`;
+  instantiate errors now go through the same classifier (fixture
+  `start-loop.wat`). Low fixes: the descriptor refuses a padded or
+  control-character name (a newline could spoof the human CLI output);
+  the docs no longer claim the memory ceiling is `E-PLUGIN-FUEL` or
+  that fuel bounds wall-clock time (167 s of a host-helper-heavy loop at
+  the same budget — epoch interruption stays open). Mutation pass: 7 of
+  11 caught; survivors closed by new tests — a non-WASI import fixture,
+  a `with_budgets(1)` fuel test, the kebab-case kind JSON assertion, and
+  the CLI JSON document compared whole.
 - **Still open, recorded.** The registry index document, the WIT
   mirrors of `EcosystemAdapter`/`ChangelogRenderer`/`Policy`, a JS/TS
   guest toolchain, plugin discovery from config, epoch interruption.

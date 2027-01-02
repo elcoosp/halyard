@@ -69,9 +69,17 @@ fn plugin_check_json_is_the_descriptor_document() -> Result<(), BoxError> {
         path.to_str().unwrap_or_default(),
     ])?;
     assert!(ok, "{text}");
-    assert!(text.contains("\"name\": \"conformance\""), "{text}");
-    assert!(text.contains("\"api_version\": \"0.1.0\""), "{text}");
-    assert!(text.contains("\"adapter\""), "{text}");
+    let value: serde_json::Value = serde_json::from_str(text.trim())?;
+    assert_eq!(
+        value,
+        serde_json::json!({
+            "name": "conformance",
+            "version": "0.4.2",
+            "api_version": "0.1.0",
+            "kinds": ["adapter"],
+        }),
+        "the JSON form is exactly the descriptor document: {text}"
+    );
     Ok(())
 }
 
@@ -88,7 +96,14 @@ fn plugin_check_refuses_an_import() -> Result<(), BoxError> {
         path.to_str().unwrap_or_default(),
     ])?;
     assert!(!ok, "{text}");
-    assert!(text.contains("E-PLUGIN-CAP"), "{text}");
+    let value: serde_json::Value = serde_json::from_str(text.trim())?;
+    assert_eq!(
+        value
+            .pointer("/error/code")
+            .and_then(serde_json::Value::as_str),
+        Some("E-PLUGIN-CAP"),
+        "{text}"
+    );
     assert!(text.contains("wasi:filesystem/types@0.2.0"), "{text}");
     Ok(())
 }

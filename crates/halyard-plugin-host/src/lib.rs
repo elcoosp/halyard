@@ -9,7 +9,10 @@
 //! 2. refuses any component that declares an import — the sandbox grants
 //!    no ambient filesystem, network or clock (`E-PLUGIN-CAP`),
 //! 3. instantiates it against a store with a fuel budget and a memory
-//!    ceiling (`E-PLUGIN-FUEL` when either runs out),
+//!    ceiling — one memory, one table, one instance, 16 MiB of memory
+//!    and 10 000 table elements at most (`E-PLUGIN-FUEL` when the fuel
+//!    runs out, `E-PLUGIN-CONTRACT` when a limit refuses the guest's
+//!    own allocation),
 //! 4. reads the descriptor the plugin declares and validates it
 //!    (`E-PLUGIN-CONTRACT`, `E-PLUGIN-API`).
 //!
@@ -42,8 +45,13 @@ pub const API_VERSION: &str = "0.1.0";
 /// budget, so a plugin cannot spin for wall-clock time.
 pub const DEFAULT_FUEL: u64 = 100_000_000;
 
-/// Default memory ceiling of the sandbox, in bytes (16 MiB).
+/// Default memory ceiling of the sandbox, in bytes (16 MiB) — per
+/// memory, with the store capped at one memory.
 pub const DEFAULT_MEMORY_BYTES: usize = 16 * 1024 * 1024;
+
+/// Default table-element ceiling (per table; the store is capped at one
+/// table).
+pub const DEFAULT_TABLE_ELEMENTS: usize = 10_000;
 
 /// `E-PLUGIN-READ`: the plugin path could not be read.
 pub const CODE_READ: &str = "E-PLUGIN-READ";
@@ -55,7 +63,7 @@ pub const CODE_CAP: &str = "E-PLUGIN-CAP";
 /// `E-PLUGIN-CONTRACT`: the component does not export the world's
 /// interface, a call trapped, or the descriptor it declared is invalid.
 pub const CODE_CONTRACT: &str = "E-PLUGIN-CONTRACT";
-/// `E-PLUGIN-FUEL`: the fuel budget or the memory ceiling ran out.
+/// `E-PLUGIN-FUEL`: the plugin burned its fuel budget.
 pub const CODE_FUEL: &str = "E-PLUGIN-FUEL";
 /// `E-PLUGIN-API`: the plugin declares a `halyard:plugin` version this
 /// host does not speak.
@@ -164,8 +172,8 @@ impl PluginHost {
         })
     }
 
-    /// A host with explicit budgets (the conformance tests drive the
-    /// limits through this).
+    /// A host with an explicit fuel budget and memory ceiling (the
+    /// conformance tests drive the limits through this).
     pub fn with_budgets(fuel: u64, memory_bytes: usize) -> Result<Self, PluginError> {
         let mut host = Self::new()?;
         host.fuel = fuel;
@@ -185,7 +193,7 @@ impl PluginHost {
             .map_err(|e| PluginError::new(CODE_FUEL, format!("fuel: {e}")))?;
         let linker = wasmtime::component::Linker::<StoreLimits>::new(&self.engine);
         let bindings = Plugin::instantiate(&mut store, &component, &linker)
-            .map_err(|e| PluginError::new(CODE_CONTRACT, format!("instantiate: {e:#}")))?;
+            .map_err(|e| classify("instantiate", &e))?;
         let metadata = bindings.halyard_plugin_metadata();
         let name = call(&mut store, |store| metadata.call_name(store))?;
         let version = call(&mut store, |store| metadata.call_version(store))?;
@@ -210,6 +218,8 @@ impl PluginHost {
     fn store(&self) -> Store<StoreLimits> {
         let limits = StoreLimitsBuilder::new()
             .memory_size(self.memory_bytes)
+            .table_elements(DEFAULT_TABLE_ELEMENTS)
+            .memories(1)
             .instances(1)
             .tables(1)
             .build();
@@ -244,37 +254,42 @@ impl PluginHost {
     }
 }
 
-/// Runs one plugin call, mapping a trap to its own code: out-of-fuel and
-/// the memory ceiling are `E-PLUGIN-FUEL`, everything else is a contract
-/// failure.
+/// Runs one plugin call, mapping a trap to its own code (see
+/// [`classify`]).
 fn call<T>(
     store: &mut Store<StoreLimits>,
     invoke: impl FnOnce(&mut Store<StoreLimits>) -> wasmtime::Result<T>,
 ) -> Result<T, PluginError> {
-    invoke(store).map_err(|e| {
-        let out_of_fuel = matches!(
-            e.downcast_ref::<wasmtime::Trap>(),
-            Some(wasmtime::Trap::OutOfFuel)
-        );
-        if out_of_fuel {
-            PluginError::new(
-                CODE_FUEL,
-                format!("the plugin exhausted its fuel budget: {e:#}"),
-            )
-        } else {
-            PluginError::new(CODE_CONTRACT, format!("the plugin call failed: {e:#}"))
-        }
-    })
+    invoke(store).map_err(|e| classify("the plugin call failed", &e))
+}
+
+/// Classifies a host-side error: an out-of-fuel trap is `E-PLUGIN-FUEL`
+/// (at instantiation — a start function that spins — as much as inside a
+/// metadata call), everything else is `E-PLUGIN-CONTRACT`.
+fn classify(context: &str, e: &wasmtime::Error) -> PluginError {
+    let out_of_fuel = matches!(
+        e.downcast_ref::<wasmtime::Trap>(),
+        Some(wasmtime::Trap::OutOfFuel)
+    );
+    if out_of_fuel {
+        PluginError::new(
+            CODE_FUEL,
+            format!("the plugin exhausted its fuel budget: {e:#}"),
+        )
+    } else {
+        PluginError::new(CODE_CONTRACT, format!("{context}: {e:#}"))
+    }
 }
 
 /// Validates the declared descriptor (fail-closed): a blank name, a
 /// version that is not semver, a foreign api version or an empty kind
 /// list is refused.
 fn validate(descriptor: Descriptor) -> Result<Descriptor, PluginError> {
-    if descriptor.name.trim().is_empty() {
+    let name = descriptor.name.as_str();
+    if name.is_empty() || name.trim() != name || name.chars().any(char::is_control) {
         return Err(PluginError::new(
             CODE_CONTRACT,
-            "the plugin declares a blank name",
+            "the plugin declares a blank, padded or control-character name",
         ));
     }
     if semver::Version::parse(&descriptor.version).is_err() {
