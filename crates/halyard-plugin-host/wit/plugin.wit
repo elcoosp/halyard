@@ -1,0 +1,34 @@
+package halyard:plugin@0.1.0;
+
+/// What a halyard plugin declares about itself. The host reads this
+/// interface first; a component that does not export it is refused
+/// (E-PLUGIN-CONTRACT) before any other call is made.
+interface metadata {
+  /// The extension points a plugin can serve (the M9 milestone's three
+  /// seams: an ecosystem adapter, a changelog renderer, a policy).
+  enum plugin-kind {
+    adapter,
+    changelog-renderer,
+    policy,
+  }
+
+  /// The plugin's declared name (non-empty, the host refuses a blank
+  /// one).
+  name: func() -> string;
+  /// The plugin's own version (semver text; the host refuses a value it
+  /// cannot parse as semver).
+  version: func() -> string;
+  /// The `halyard:plugin` package version the plugin was built against
+  /// (`0.1.0` for this world; a mismatch is E-PLUGIN-API).
+  api-version: func() -> string;
+  /// The extension points the plugin serves (non-empty; the host lists
+  /// them in the descriptor it prints).
+  kinds: func() -> list<plugin-kind>;
+}
+
+/// The world every halyard plugin component implements. It declares no
+/// imports: the sandbox grants no ambient filesystem, network or clock —
+/// a component that imports anything is refused (E-PLUGIN-CAP).
+world plugin {
+  export metadata;
+}

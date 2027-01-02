@@ -95,7 +95,7 @@ cargo build --release
 
 Halyard is a layered Rust workspace. `halyard-core` holds the pure types and the plan contract (no I/O); the parser, version algebra, and edit engine sit above it; ecosystem adapters (`halyard-eco-cargo`, `halyard-eco-npm`, `halyard-eco-pypi`, `halyard-eco-gomod`, `halyard-eco-maven`, `halyard-eco-nuget`, `halyard-eco-dart`, `halyard-eco-rubygems`, `halyard-eco-generic`, `halyard-eco-docker`, `halyard-eco-blood`) and the git engine (`halyard-git`) sit above those; the forge, registry, publish, and action layers are driven through narrow seams (`Forge`, `Registry`, `PublishEffect`, `PublishAuth`, `ActionWriter`) so the real network adapters and the preview adapters are interchangeable. The layering is enforced by `cargo run -p xtask -- check-layers`.
 
-The workspace holds 31 crates and builds on Rust 1.88 (MSRV — the `rust-version` pinned in `Cargo.toml`). Every stage holds the ten invariants (I1–I10) — idempotence, resumability, determinism, format preservation, no unsolicited network, no subprocess in the hot path, least privilege, never publish what wasn't planned, forge-agnostic core, and no `unsafe` outside the cache crate. The full architecture, the invariant table and the milestone plan live in [`docs/HALYARD_ARCHITECTURE.md`](docs/HALYARD_ARCHITECTURE.md); progress is tracked in [`PROGRESS.md`](PROGRESS.md). Quoted facts in this README are gated by `cargo run -p xtask -- check-readme`, which fails when a count, a crate row, an example or a badge drifts from the tree.
+The workspace holds 32 crates and builds on Rust 1.88 (MSRV — the `rust-version` pinned in `Cargo.toml`). Every stage holds the ten invariants (I1–I10) — idempotence, resumability, determinism, format preservation, no unsolicited network, no subprocess in the hot path, least privilege, never publish what wasn't planned, forge-agnostic core, and no `unsafe` outside the cache crate. The full architecture, the invariant table and the milestone plan live in [`docs/HALYARD_ARCHITECTURE.md`](docs/HALYARD_ARCHITECTURE.md); progress is tracked in [`PROGRESS.md`](PROGRESS.md). Quoted facts in this README are gated by `cargo run -p xtask -- check-readme`, which fails when a count, a crate row, an example or a badge drifts from the tree.
 
 <details>
 <summary>Workspace layout</summary>
@@ -129,6 +129,7 @@ The workspace holds 31 crates and builds on Rust 1.88 (MSRV — the `rust-versio
 | `halyard-forge-forgejo` | Forgejo/Gitea REST adapter (pull flow) — M7 step 2                   |
 | `halyard-registry`     | crates.io sparse index + npm packument + PyPI JSON-API probes         |
 | `halyard-publish`      | publish engine: plan validation, topological layers, resume, auth     |
+| `halyard-plugin-host`  | WASM component-model plugin host: `halyard:plugin` world, sandbox, fuel budget |
 | `halyard-action`       | GitHub Actions outputs over `GITHUB_OUTPUT`/`GITHUB_STEP_SUMMARY`     |
 | `halyard-cli`          | the `halyard` shell                                                   |
 | `halyard-test-support` | fixtures: the declarative git-repo DSL                                |

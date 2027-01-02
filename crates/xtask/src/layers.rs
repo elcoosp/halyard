@@ -174,6 +174,17 @@ const RULES: &[LayerRule] = &[
         workspace: &["halyard-core", "halyard-registry", "halyard-forge"],
         external: Some(&["serde_json"]),
     },
+    // M9 step 1 (ADR-0075): the plugin host seam — the WASM
+    // component-model host over the `halyard:plugin` world. No workspace
+    // dependency yet (the descriptor is the crate's own vocabulary);
+    // `wasmtime` (component model, cranelift, runtime — no WASI), `serde`
+    // (the descriptor's JSON form) and `semver` (the declared-version
+    // check).
+    LayerRule {
+        name: "halyard-plugin-host",
+        workspace: &[],
+        external: Some(&["wasmtime", "serde", "semver"]),
+    },
     LayerRule {
         name: "halyard-test-support",
         workspace: &["halyard-core", "halyard-forge"],

@@ -38,6 +38,7 @@ manifest and enforces the dependency rules on every run.
 | `halyard-forge-forgejo` | Forgejo/Gitea REST adapter (pull flow) — M7 step 2 |
 | `halyard-registry` | crates.io sparse index + npm packument probes |
 | `halyard-publish` | publish engine: plan validation, topological layers, resume, auth |
+| `halyard-plugin-host` | WASM component-model plugin host: `halyard:plugin` world, capability sandbox, fuel budget |
 | `halyard-action` | GitHub Actions outputs over `GITHUB_OUTPUT`/`GITHUB_STEP_SUMMARY` |
 | `halyard-cli` | the `halyard` shell |
 | `halyard-test-support` | fixtures: the declarative git-repo DSL |

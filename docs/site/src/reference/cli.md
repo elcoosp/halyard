@@ -43,6 +43,7 @@ The `halyard` shell's wired commands. Every effect-carrying command supports
 | `schema` | emit the frozen JSON Schemas (config, plan) |
 | `completions` | shell completions |
 | `man [<command>]` | the `halyard(1)` manual page and one page per subcommand |
+| `plugin check <PATH>` | inspect one plugin component (`.wasm` or `.wat`) against the `halyard:plugin` world: capability sandbox (no imports granted), fuel budget, the declared descriptor in human or JSON form; a refusal carries its `E-PLUGIN-*` code (M9 step 1, ADR-0075) |
 
 ## Global flags
 

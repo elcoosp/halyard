@@ -4516,3 +4516,43 @@ Status values: `not started` / `partial` / `done` / `blocked`.
   dependency scanning. The M12 gate family is otherwise complete:
   freeze, min-bump, max-bump, hold, cel, codeowners, required-checks,
   approvals, vuln-scan.
+
+### 2027-01-02 — M9 step 1: plugin host seam (ADR-0075)
+
+- **The crate.** `halyard-plugin-host` — the 32nd workspace member and
+  the §7.1 slot reserved since M0 — depends on `wasmtime` 51 with
+  default features off (`component-model`, `cranelift`, `runtime`,
+  `std`, `wat`: no WASI, no cache, no async), `serde` and `semver`; the
+  layer rule carries that external set.
+- **The WIT contract** (`wit/plugin.wit`): package
+  `halyard:plugin@0.1.0`, interface `metadata` (`plugin-kind` enum =
+  `adapter | changelog-renderer | policy`; `name`/`version`/
+  `api-version` → string, `kinds` → list<plugin-kind>) and world
+  `plugin` exporting it with **no imports** — the empty import list is
+  the capability sandbox.
+- **The host** (`PluginHost::inspect` / `inspect_file`): compile the
+  component (`E-PLUGIN-LOAD`), refuse any declared import naming it
+  (`E-PLUGIN-CAP`), instantiate under a 16 MiB memory ceiling
+  (`StoreLimitsBuilder`) and a 100 M-instruction fuel budget
+  (`consume_fuel`, out-of-fuel trapped → `E-PLUGIN-FUEL`), call the four
+  metadata functions and validate the descriptor fail-closed (blank
+  name / non-semver version / empty kinds → `E-PLUGIN-CONTRACT`, a
+  foreign api-version → `E-PLUGIN-API`); an unreadable path is
+  `E-PLUGIN-READ`. Descriptor/PluginKind are serde-serializable.
+- **The CLI**: `halyard plugin check <PATH>` prints
+  `plugin <name> <version> (halyard:plugin <api>)` + `kinds: …`, or the
+  descriptor document under `--format json`; every refusal exits
+  non-zero with its `E-PLUGIN-*` code (JSON output) / the message
+  (human).
+- **Tests.** 11 host conformance tests (a `.wat` conformance guest
+  accepted; the importing guest, `(component)`, non-wasm bytes, the
+  endless loop, a foreign api-version, a non-semver version, a blank
+  name, an empty kind list, a missing file and a real file on disk all
+  refused with their codes) + 2 host unit tests + 5 CLI e2e tests.
+- **Docs.** ADR-0075; six `docs/errors/E-PLUGIN-*.md` pages with both
+  index rows; the arch doc's crate tree and M9 as-built note; CLI
+  reference + `halyard-cli` README command rows; README crate table
+  (31 → 32 crates).
+- **Still open, recorded.** The registry index document, the WIT
+  mirrors of `EcosystemAdapter`/`ChangelogRenderer`/`Policy`, a JS/TS
+  guest toolchain, plugin discovery from config, epoch interruption.

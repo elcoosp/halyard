@@ -1,0 +1,19 @@
+[package]
+name = "halyard-plugin-host"
+description = "The M9 plugin host seam: a WASM component-model host over the halyard:plugin world, the capability sandbox (no ambient FS/network), fuel and memory limits"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+# M9 (ADR-0075): the component-model host itself. Default features are
+# off — the sandbox needs the component model, the compiler and the
+# runtime only (no WASI, no cache, no async, no profiler).
+wasmtime = { workspace = true }
+serde = { workspace = true }
+semver = { workspace = true }
+
+[lints]
+workspace = true

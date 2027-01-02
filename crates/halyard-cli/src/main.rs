@@ -473,6 +473,13 @@ enum Command {
         #[arg(long, value_name = "URL")]
         api_base: Option<String>,
     },
+    /// Inspect a plugin component against the `halyard:plugin` world
+    /// (M9, ADR-0075): the capability sandbox (no imports granted), the
+    /// fuel budget and the descriptor the plugin declares.
+    Plugin {
+        #[command(subcommand)]
+        action: PluginAction,
+    },
     /// Emit JSON Schemas (plan | config).
     Schema {
         /// Which frozen schema to print.
@@ -495,6 +502,20 @@ enum Command {
         /// Which command's page to render (omit for the top page).
         #[arg(value_enum, default_value = "top")]
         what: ManTopic,
+    },
+}
+
+/// The `plugin` subcommands (M9, ADR-0075).
+#[derive(Clone, Debug, clap::Subcommand)]
+enum PluginAction {
+    /// Inspect one plugin component (a `.wasm` or `.wat` file): load it,
+    /// enforce the capability sandbox, instantiate it under the fuel
+    /// budget and validate the descriptor it declares. A refusal carries
+    /// its own `E-PLUGIN-*` code.
+    Check {
+        /// Path to the plugin component.
+        #[arg(value_name = "PATH")]
+        path: std::path::PathBuf,
     },
 }
 
@@ -539,6 +560,8 @@ enum ManTopic {
     Doctor,
     /// The `halyard forge-smoke` page.
     ForgeSmoke,
+    /// The `halyard plugin` page.
+    Plugin,
     /// The `halyard schema` page.
     Schema,
     /// The `halyard completions` page.
@@ -873,6 +896,11 @@ fn run(cli: &Cli, profiler: &mut Profiler) -> Result<ExitCode, CliError> {
             tool_graph.as_deref(),
         ),
         Command::Doctor { registries } => doctor_command(cli, profiler, *registries),
+        Command::Plugin { action } => {
+            let PluginAction::Check { path } = action;
+            cmd_plugin_check(cli, path)?;
+            Ok(ExitCode::SUCCESS)
+        }
         Command::Schema { what } => Ok(cmd_schema(*what)),
         Command::Completions { shell } => {
             let mut command = Cli::command();
@@ -881,6 +909,27 @@ fn run(cli: &Cli, profiler: &mut Profiler) -> Result<ExitCode, CliError> {
         }
         Command::Man { what } => Ok(cmd_man(*what)),
     }
+}
+
+/// The `plugin check` command (M9, ADR-0075): one descriptor per plugin
+/// component — the JSON form under `--format json`, a two-line human
+/// summary otherwise. Every refusal is the host's own `E-PLUGIN-*` code.
+fn cmd_plugin_check(cli: &Cli, path: &std::path::Path) -> Result<(), CliError> {
+    let refusal =
+        |e: halyard_plugin_host::PluginError| CliError::new(e.code(), e.message().to_owned());
+    let host = halyard_plugin_host::PluginHost::new().map_err(refusal)?;
+    let descriptor = host.inspect_file(path).map_err(refusal)?;
+    if cli.format == Format::Json {
+        print_pretty_json(&json_value(&descriptor)?)?;
+    } else {
+        let kinds: Vec<&str> = descriptor.kinds.iter().map(|k| k.as_str()).collect();
+        println!(
+            "plugin {} {} (halyard:plugin {})",
+            descriptor.name, descriptor.version, descriptor.api_version
+        );
+        println!("kinds: {}", kinds.join(", "));
+    }
+    Ok(())
 }
 
 /// The `schema` command: prints the frozen §16.2 schema documents (the

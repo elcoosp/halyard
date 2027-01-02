@@ -29,6 +29,7 @@ members = [
     "crates/halyard-forge-gitlab",
     "crates/halyard-forge-github",
     "crates/halyard-git",
+    "crates/halyard-plugin-host",
     "crates/halyard-publish",
     "crates/halyard-registry",
     "crates/halyard-test-support",
@@ -108,6 +109,7 @@ halyard-forge-forgejo = { path = "crates/halyard-forge-forgejo" }
 halyard-forge-gitlab = { path = "crates/halyard-forge-gitlab" }
 halyard-forge-github = { path = "crates/halyard-forge-github" }
 halyard-git = { path = "crates/halyard-git" }
+halyard-plugin-host = { path = "crates/halyard-plugin-host" }
 halyard-publish = { path = "crates/halyard-publish" }
 halyard-registry = { path = "crates/halyard-registry" }
 halyard-test-support = { path = "crates/halyard-test-support" }
@@ -142,6 +144,11 @@ heapless = "0.9.4"
 # ADR-0052: the §12 distribution's SHA256SUMS grammar hashes the release
 # assets with SHA-256 (the `sha256sum`/`Get-FileHash` checker contract).
 sha2 = "0.10"
+
+# M9 (ADR-0075): the plugin host's component-model runtime. Default
+# features are off — the sandbox grants no WASI and the host drives the
+# component synchronously with fuel metering.
+wasmtime = { version = "51", default-features = false, features = ["component-model", "cranelift", "runtime", "std", "wat"] }
 
 [profile.release]
 lto = "fat"

@@ -123,6 +123,12 @@ repository path column names the page file to open.
 | `E-CLI-PUBLISH` | `publish` live mode contradicts `--offline` (M5.2) | `docs/errors/E-CLI-PUBLISH.md` |
 | `E-CLI-GRAPH` | CLI `graph --compare` tool-graph read/parse refusal (M10 step 3) | `docs/errors/E-CLI-GRAPH.md` |
 | `E-CLI-GATES` | CLI `check --gates` empty-policy / clock refusal (M12 step 1, ADR-0068) | `docs/errors/E-CLI-GATES.md` |
+| `E-PLUGIN-READ` | plugin host: the plugin path could not be read (M9 step 1, ADR-0075) | `docs/errors/E-PLUGIN-READ.md` |
+| `E-PLUGIN-LOAD` | plugin host: the bytes are not a loadable WebAssembly component (M9 step 1, ADR-0075) | `docs/errors/E-PLUGIN-LOAD.md` |
+| `E-PLUGIN-CAP` | plugin host: the component imports a capability the sandbox does not grant (M9 step 1, ADR-0075) | `docs/errors/E-PLUGIN-CAP.md` |
+| `E-PLUGIN-CONTRACT` | plugin host: the component breaks the `halyard:plugin` contract or declares an invalid descriptor (M9 step 1, ADR-0075) | `docs/errors/E-PLUGIN-CONTRACT.md` |
+| `E-PLUGIN-FUEL` | plugin host: the plugin exhausted its fuel budget (M9 step 1, ADR-0075) | `docs/errors/E-PLUGIN-FUEL.md` |
+| `E-PLUGIN-API` | plugin host: the plugin declares another `halyard:plugin` api version (M9 step 1, ADR-0075) | `docs/errors/E-PLUGIN-API.md` |
 | `E-ACTION-OUTPUT` | action-output seam: an output name/value the GITHUB_OUTPUT grammar cannot carry verbatim, or the sink is unwritable (§12 step 1, ADR-0037) | `docs/errors/E-ACTION-OUTPUT.md` |
 | `E-ACTION-SUMMARY` | action-output seam: the §12 job summary has no GITHUB_STEP_SUMMARY sink or the sink is unwritable (§12 step 1, ADR-0037) | `docs/errors/E-ACTION-SUMMARY.md` |
 | `E-ACTION-PLAN` | action-output seam: the canonical plan file cannot be written (§12 step 1, ADR-0037) | `docs/errors/E-ACTION-PLAN.md` |

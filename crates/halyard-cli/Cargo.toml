@@ -58,6 +58,9 @@ halyard-changelog = { workspace = true }
 # M5.1 (§13): the doctor's opt-in `--registries` probe rides the
 # Registry seam over the forge transport (network only by the flag, I5).
 halyard-registry = { workspace = true }
+# M9 (ADR-0075): `halyard plugin check` loads a plugin component through
+# the component-model host (the sandbox, the fuel budget, the descriptor).
+halyard-plugin-host = { workspace = true }
 # M5.2 (§13): the publish command drives the halyard-publish engine —
 # plan validation, topological layers, the resume probes and the
 # visibility wait; the shell owns the spawn effect (the adapter crates'
