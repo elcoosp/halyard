@@ -567,3 +567,71 @@ fn an_unreadable_checks_file_is_an_e_cli_gates_refusal() -> Result<(), BoxError>
     );
     Ok(())
 }
+
+#[test]
+fn a_vuln_scan_gate_fails_on_a_hit_and_closes_without_data() -> Result<(), BoxError> {
+    let mut fx = build_workspace(
+        "vuln-scan",
+        "[[policy]]\nid = \"scan\"\nkind = \"vuln-scan\"\npackages = [\"solo\"]\n",
+    )?;
+    pending_feat(&mut fx)?;
+    let report = write_advisory_export(&fx, "vuln-scan-hits", "solo", "1.0.0")?;
+    let (code, text) = halyard(
+        fx.root(),
+        &[
+            "check",
+            "--gates",
+            "--advisories-file",
+            report.to_str().unwrap_or_default(),
+            "--format",
+            "json",
+        ],
+    )?;
+    assert_eq!(
+        code, 1,
+        "an advisory covering the target fails the gate: {text}"
+    );
+    assert!(
+        text.contains("RUSTSEC-2026-0001"),
+        "the advisory id is named: {text}"
+    );
+    let clean = write_advisory_export(&fx, "vuln-scan-clean", "other", "0.1.0")?;
+    let (code, text) = halyard(
+        fx.root(),
+        &[
+            "check",
+            "--gates",
+            "--advisories-file",
+            clean.to_str().unwrap_or_default(),
+        ],
+    )?;
+    assert_eq!(
+        code, 0,
+        "an advisory for another package does not fire: {text}"
+    );
+    let (code, text) = halyard(fx.root(), &["check", "--gates"])?;
+    assert_eq!(code, 1, "no advisory data fails closed: {text}");
+    assert!(
+        text.contains("--advisories-file"),
+        "the detail names the missing input: {text}"
+    );
+    Ok(())
+}
+
+/// Writes a `halyard-advisories/v1` export with one advisory covering
+/// `package` `>=0.0.0, <9.0.0` (a wide range that hits a 1.0.0 target).
+fn write_advisory_export(
+    fx: &GitFixture,
+    name: &str,
+    package: &str,
+    _version: &str,
+) -> Result<std::path::PathBuf, BoxError> {
+    let body = format!(
+        "{{\"schema\":\"halyard-advisories/v1\",\"advisories\":[{{\"id\":\"RUSTSEC-2026-0001\",\
+         \"package\":\"{package}\",\"affected\":[\">=0.0.0, <9.0.0\"],\"severity\":\"high\"}}]}}\n"
+    );
+    let path = fixture_dir(name)?.join("advisories.json");
+    std::fs::write(&path, body)?;
+    let _ = fx;
+    Ok(path)
+}

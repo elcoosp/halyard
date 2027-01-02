@@ -25,7 +25,10 @@ cannot be read for the freeze windows.
   `E-FORGE-AUTH`, a transport failure `E-FORGE-TRANSPORT`.)
 - `--approvals-from-forge` was given without live forge credentials, or
   no open pull request exists on the head branch — the approvals gate
-  reads the reviews of the PR under review and never invents a list.
+  reads the reviews of the PR under review and never invents a list;
+- `--advisories-file` names a path that cannot be read — the advisory
+  export must be a readable `halyard-advisories/v1` document (an
+  unscanned release is not a clean release).
 
 ## Fix
 
@@ -40,4 +43,5 @@ halyard check --gates
 halyard check --gates --checks-file checks.json
 halyard check --gates --checks-from-forge
 halyard check --gates --approvals-from-forge
+halyard check --gates --advisories-file advisories.json
 ```

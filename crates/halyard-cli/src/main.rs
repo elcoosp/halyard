@@ -323,6 +323,11 @@ enum Command {
         /// the missing credential.
         #[arg(long, requires = "gates")]
         approvals_from_forge: bool,
+        /// The advisory-database export (`halyard-advisories/v1` JSON)
+        /// the `vuln-scan` gates judge (M12 step 7, ADR-0074); absent
+        /// data fails the gate closed.
+        #[arg(long, value_name = "PATH", requires = "gates")]
+        advisories_file: Option<std::path::PathBuf>,
     },
     /// The affected-package selector (§16.3, M10 step 1, ADR-0032): the
     /// packages a change touches — directly (pending commits since the
@@ -4388,6 +4393,7 @@ fn cmd_check_command(cli: &Cli, profiler: &mut Profiler) -> Result<ExitCode, Cli
         checks_file,
         checks_from_forge,
         approvals_from_forge,
+        advisories_file,
     } = &cli.command
     else {
         return Ok(ExitCode::SUCCESS);
@@ -4405,8 +4411,20 @@ fn cmd_check_command(cli: &Cli, profiler: &mut Profiler) -> Result<ExitCode, Cli
                 approvals: *approvals_from_forge,
             },
         },
-        checks_file.as_deref(),
+        CheckFiles {
+            checks: checks_file.as_deref(),
+            advisories: advisories_file.as_deref(),
+        },
     )
+}
+
+/// The two report files `check --gates` can read from disk.
+#[derive(Clone, Copy, Debug)]
+struct CheckFiles<'a> {
+    /// `--checks-file`: the `halyard-checks/v1` report.
+    checks: Option<&'a std::path::Path>,
+    /// `--advisories-file`: the `halyard-advisories/v1` export.
+    advisories: Option<&'a std::path::Path>,
 }
 
 fn cmd_check(
@@ -4414,7 +4432,7 @@ fn cmd_check(
     profiler: &mut Profiler,
     pr_title: Option<&str>,
     flags: CheckFlags,
-    checks_file: Option<&std::path::Path>,
+    files: CheckFiles<'_>,
 ) -> Result<ExitCode, CliError> {
     // The comment mode needs a verdict to post — refused fail-closed
     // before any forge contact (the fix names the missing flag).
@@ -4430,7 +4448,7 @@ fn cmd_check(
     let pending = !plan.releases.is_empty();
     let plan_config: PlanConfig = context.config.plan_config();
     if matches!(flags.mode, CheckMode::Gates) {
-        return render_policy_gates(cli, &context, &plan, checks_file, flags.forge_fetches);
+        return render_policy_gates(cli, &context, &plan, files, flags.forge_fetches);
     }
     if matches!(flags.mode, CheckMode::Commits) {
         let rows = check::pending_commit_rows(
@@ -4489,7 +4507,7 @@ fn render_policy_gates(
     cli: &Cli,
     context: &Context,
     plan: &halyard_core::Plan,
-    checks_file: Option<&std::path::Path>,
+    files: CheckFiles<'_>,
     forge_fetches: ForgeFetches,
 ) -> Result<ExitCode, CliError> {
     if context.config.policy_gates.is_empty() {
@@ -4526,21 +4544,9 @@ fn render_policy_gates(
     let checks = if forge_fetches.checks {
         Some(fetch_check_runs()?)
     } else {
-        checks_file
-            .map(|path| {
-                std::fs::read_to_string(path).map_err(|error| {
-                    CliError::new(
-                        "E-CLI-GATES",
-                        format!(
-                            "cannot read the checks report {}: {error} — pass a readable \
-                         halyard-checks/v1 document (E-CLI-GATES)",
-                            path.display()
-                        ),
-                    )
-                })
-            })
-            .transpose()?
+        read_report(files.checks, "checks report", "halyard-checks/v1")?
     };
+    let advisories = read_report(files.advisories, "advisory export", "halyard-advisories/v1")?;
     let now_unix = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_err(|error| {
@@ -4559,6 +4565,7 @@ fn render_policy_gates(
             codeowners: codeowners.as_deref(),
             checks: checks.as_deref(),
             approvals: approvals.as_deref(),
+            advisories: advisories.as_deref(),
             now_unix,
         },
     );
@@ -4644,6 +4651,28 @@ fn fetch_reviews() -> Result<String, CliError> {
         .pr_reviews(pr.number)
         .map_err(|error| CliError::new(error.code(), error.to_string()))?;
     Ok(halyard_core::approvals::render(&reviews))
+}
+
+/// Reads one report file the gates consume (`--checks-file`,
+/// `--advisories-file`); an unreadable path refuses `E-CLI-GATES`.
+fn read_report(
+    path: Option<&std::path::Path>,
+    what: &str,
+    schema: &str,
+) -> Result<Option<String>, CliError> {
+    path.map(|path| {
+        std::fs::read_to_string(path).map_err(|error| {
+            CliError::new(
+                "E-CLI-GATES",
+                format!(
+                    "cannot read the {what} {}: {error} — pass a readable {schema} document \
+                     (E-CLI-GATES)",
+                    path.display()
+                ),
+            )
+        })
+    })
+    .transpose()
 }
 
 /// Reads the repository's CODEOWNERS document for the `codeowners`

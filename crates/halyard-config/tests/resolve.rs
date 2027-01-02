@@ -1762,3 +1762,64 @@ checks = ["test"]
         "the reason names the kind's fields: {error}"
     );
 }
+
+// ---------------------------------------------------------------------------
+// M12 step 7 (ADR-0074): the `vuln-scan` gate — the selector and nothing
+// else.
+// ---------------------------------------------------------------------------
+
+#[test]
+fn a_vuln_scan_gate_resolves_its_selector() -> Result<(), Box<dyn Error>> {
+    let src = r#"
+[[policy]]
+id = "scan"
+kind = "vuln-scan"
+packages = ["*"]
+"#;
+    let resolved = resolve(&[Layer::Defaults, Layer::File(policy_config(src)?)])?;
+    let gate = resolved.policy_gates.first().ok_or("one gate")?;
+    assert!(
+        matches!(&gate.kind, halyard_core::policy::GateKind::VulnScan { packages }
+            if packages == &vec!["*".to_owned()]),
+        "the selector rides the gate: {:?}",
+        gate.kind
+    );
+    Ok(())
+}
+
+#[test]
+fn a_vuln_scan_gate_without_packages_or_with_other_fields_refuses() {
+    let empty = r#"
+[[policy]]
+id = "scan"
+kind = "vuln-scan"
+"#;
+    let error = resolve(&[
+        Layer::Defaults,
+        Layer::File(policy_config(empty).expect("parses")),
+    ])
+    .expect_err("a selector-less vuln-scan gate refuses");
+    assert_eq!(error.code(), "E-CFG-POLICY");
+    assert!(
+        error
+            .to_string()
+            .contains("`packages` must name at least one glob")
+    );
+    let extra = r#"
+[[policy]]
+id = "scan"
+kind = "vuln-scan"
+packages = ["*"]
+expr = "true"
+"#;
+    let error = resolve(&[
+        Layer::Defaults,
+        Layer::File(policy_config(extra).expect("parses")),
+    ])
+    .expect_err("a vuln-scan gate with expr refuses");
+    assert_eq!(error.code(), "E-CFG-POLICY");
+    assert!(
+        error.to_string().contains("takes only `packages`"),
+        "the reason names the kind's fields: {error}"
+    );
+}

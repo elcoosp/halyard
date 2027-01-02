@@ -70,6 +70,12 @@ pub enum GateKind {
         /// The expression text (validated at config resolve).
         expr: String,
     },
+    /// Selected pending releases must not hit an advisory at the
+    /// version being released (M12 step 7, ADR-0074).
+    VulnScan {
+        /// Package-name globs.
+        packages: Vec<String>,
+    },
     /// Every CODEOWNER of a selected pending release must have approved
     /// the pull request (M12 step 6, ADR-0073).
     Approvals {
@@ -105,6 +111,7 @@ impl GateKind {
             Self::Codeowners { .. } => "codeowners",
             Self::RequiredChecks { .. } => "required-checks",
             Self::Approvals { .. } => "approvals",
+            Self::VulnScan { .. } => "vuln-scan",
         }
     }
 
@@ -117,7 +124,8 @@ impl GateKind {
             | Self::MaxBump { packages, .. }
             | Self::Hold { packages }
             | Self::Codeowners { packages, .. }
-            | Self::Approvals { packages } => Some(packages),
+            | Self::Approvals { packages }
+            | Self::VulnScan { packages } => Some(packages),
         }
     }
 }
@@ -172,6 +180,9 @@ pub struct PolicyInputs<'a> {
     /// The PR-review report text (`halyard-approvals/v1`), when one was
     /// given.
     pub approvals: Option<&'a str>,
+    /// The advisory-database text (`halyard-advisories/v1`), when one
+    /// was given.
+    pub advisories: Option<&'a str>,
     /// The clock input (Unix seconds, UTC).
     pub now_unix: u64,
 }
@@ -201,6 +212,7 @@ pub fn evaluate(
             codeowners: None,
             checks: None,
             approvals: None,
+            advisories: None,
             now_unix,
         },
     )
@@ -229,6 +241,7 @@ fn evaluate_one(gate: &PolicyGate, inputs: &PolicyInputs<'_>) -> GateVerdict {
         GateKind::Cel { expr } => cel_verdict(expr, inputs),
         GateKind::RequiredChecks { checks } => checks_verdict(checks, inputs),
         GateKind::Approvals { packages } => approvals_verdict(packages, inputs),
+        GateKind::VulnScan { packages } => vuln_scan_verdict(packages, inputs),
         GateKind::Codeowners { packages, file } => {
             codeowners_verdict(packages, file.as_deref(), inputs)
         }
@@ -407,7 +420,8 @@ fn selection_verdict(gate: &PolicyGate, inputs: &PolicyInputs<'_>) -> (bool, Vec
         | GateKind::Cel { .. }
         | GateKind::Codeowners { .. }
         | GateKind::RequiredChecks { .. }
-        | GateKind::Approvals { .. } => (true, Vec::new(), "no condition".to_owned()),
+        | GateKind::Approvals { .. }
+        | GateKind::VulnScan { .. } => (true, Vec::new(), "no condition".to_owned()),
     }
 }
 
@@ -515,6 +529,84 @@ fn checks_verdict(required: &[String], inputs: &PolicyInputs<'_>) -> (bool, Vec<
             failed.len(),
             failed.join(", ")
         ),
+    )
+}
+
+/// The `vuln-scan` gate: no selected pending release may hit an
+/// advisory at the version being released. No advisory data, an
+/// unreadable document or any hit fails closed.
+fn vuln_scan_verdict(
+    patterns: &[String],
+    inputs: &PolicyInputs<'_>,
+) -> (bool, Vec<String>, String) {
+    if patterns.is_empty() {
+        return (
+            false,
+            Vec::new(),
+            "the gate selects no package (an empty `packages` list can never pass)".to_owned(),
+        );
+    }
+    if let Some(unmatched) = unmatched_pattern(patterns, inputs.workspace_packages) {
+        return (
+            false,
+            Vec::new(),
+            format!("package pattern {unmatched:?} matches no workspace package"),
+        );
+    }
+    let selected = selected_releases(patterns, inputs.releases);
+    if selected.is_empty() {
+        return (
+            true,
+            Vec::new(),
+            "no selected package is releasing".to_owned(),
+        );
+    }
+    let Some(text) = inputs.advisories else {
+        return (
+            false,
+            Vec::new(),
+            "no advisory data was given — pass an export with `--advisories-file <PATH>` \
+             (an unscanned release is not a clean release)"
+                .to_owned(),
+        );
+    };
+    let report = match crate::advisories::parse(text) {
+        Ok(report) => report,
+        Err(reason) => {
+            return (
+                false,
+                Vec::new(),
+                format!("the advisory document does not parse: {reason}"),
+            );
+        }
+    };
+    let mut hits: Vec<String> = Vec::new();
+    let mut subjects: Vec<String> = Vec::new();
+    for release in &selected {
+        for advisory in crate::advisories::affecting(&report, &release.package, &release.to) {
+            hits.push(format!(
+                "{} {} affected by {}",
+                release.package, release.to, advisory.id
+            ));
+            subjects.push(release.package.clone());
+        }
+    }
+    if hits.is_empty() {
+        return (
+            true,
+            Vec::new(),
+            format!(
+                "{} pending release(s) checked against the advisory data",
+                selected.len()
+            ),
+        );
+    }
+    subjects.sort_unstable();
+    subjects.dedup();
+    (
+        false,
+        subjects,
+        format!("{} advisory hit(s): {}", hits.len(), hits.join(", ")),
     )
 }
 
@@ -1283,6 +1375,7 @@ mod tests {
             codeowners,
             checks: None,
             approvals: None,
+            advisories: None,
             now_unix: 0,
         };
         let owned = evaluate_with(
@@ -1378,6 +1471,7 @@ mod tests {
             codeowners: None,
             checks,
             approvals: None,
+            advisories: None,
             now_unix: 0,
         };
         let ok = evaluate_with(
@@ -1478,6 +1572,7 @@ mod tests {
             codeowners: owners,
             checks: None,
             approvals,
+            advisories: None,
             now_unix: 0,
         };
         let approved = evaluate_with(
@@ -1547,5 +1642,76 @@ mod tests {
                 .is_some_and(|g| g.detail.contains("team owner @org/team")),
             "{team:?}"
         );
+    }
+
+    #[test]
+    fn a_vuln_scan_gate_matches_the_release_target_and_fails_closed() {
+        let release = |package: &str, to: &str| PlanRelease {
+            package: package.to_owned(),
+            ecosystem: "cargo".to_owned(),
+            from: "0.1.0".to_owned(),
+            to: to.to_owned(),
+            bump: Bump::Patch,
+            tag: format!("{package}-v{to}"),
+            reasons: Vec::new(),
+            changelog: None,
+            publish: None,
+        };
+        let gate = PolicyGate {
+            id: "scan".to_owned(),
+            kind: GateKind::VulnScan {
+                packages: vec!["core".to_owned()],
+            },
+        };
+        let names = ["core"];
+        let releases = [release("core", "0.1.5")];
+        let advisories = Some(
+            r#"{"schema":"halyard-advisories/v1","advisories":[
+                {"id":"RUSTSEC-2026-0001","package":"core","affected":[">=0.1.0, <0.2.0"],"severity":"high"}]}"#,
+        );
+        let inputs = |advisories: Option<&'static str>| PolicyInputs {
+            workspace_packages: &names,
+            package_manifests: &[],
+            releases: &releases,
+            codeowners: None,
+            checks: None,
+            approvals: None,
+            advisories,
+            now_unix: 0,
+        };
+        let hit = evaluate_with(std::slice::from_ref(&gate), &inputs(advisories));
+        assert!(
+            !hit.passed,
+            "an advisory covering the target fails: {hit:?}"
+        );
+        assert!(
+            hit.gates
+                .first()
+                .is_some_and(|g| g.detail.contains("RUSTSEC-2026-0001")),
+            "{hit:?}"
+        );
+        let clean = evaluate_with(
+            std::slice::from_ref(&gate),
+            &PolicyInputs {
+                releases: &[release("core", "0.2.0")],
+                ..inputs(advisories)
+            },
+        );
+        assert!(
+            clean.passed,
+            "the release target is outside the range: {clean:?}"
+        );
+        let absent = evaluate_with(std::slice::from_ref(&gate), &inputs(None));
+        assert!(!absent.passed, "no advisory data fails closed");
+        let broken = evaluate_with(std::slice::from_ref(&gate), &inputs(Some("not json")));
+        assert!(!broken.passed, "an unreadable export fails closed");
+        let nothing = evaluate_with(
+            std::slice::from_ref(&gate),
+            &PolicyInputs {
+                releases: &[],
+                ..inputs(None)
+            },
+        );
+        assert!(nothing.passed, "nothing pending: nothing to scan");
     }
 }

@@ -4481,3 +4481,26 @@ Status values: `not started` / `partial` / `done` / `blocked`.
   tests.
 - **Recorded limits.** Team-owner and email-owner resolution; the
   vulnerability scan stays the last network-bound M12 item.
+
+### 2027-01-02 — M12 step 7: vuln-scan gate over an advisory-database export (ADR-0074)
+
+- **The report (`halyard_core::advisories`).** The `halyard-advisories/v1`
+  export (`{"id", "package", "affected": [semver ranges], "severity"}`),
+  parsed fail-closed (shape, schema tag, every range must parse); the
+  matcher is `semver::VersionReq` against the release's `to` version,
+  and an unparseable version counts as affected by every advisory for
+  the package.
+- **The gate (`kind = "vuln-scan"`, `packages`).** Every selected
+  pending release is checked at the version being released; no advisory
+  data, an unreadable export or any hit fails closed (the advisory id in
+  the detail, the package as the subject); nothing releasing passes.
+- **The CLI.** `halyard check --gates --advisories-file <PATH>`
+  (requires `--gates`; an unreadable file refuses `E-CLI-GATES`).
+- **Tests.** 2 export unit tests, 1 policy test (hit / clean /
+  no data / unreadable / nothing pending), 2 config resolve tests, 1 CLI
+  e2e (hit, clean, absent).
+- **Still open, recorded.** Fetching the advisory data live
+  (RUSTSEC/OSV) behind a seam; severity thresholds; transitive
+  dependency scanning. The M12 gate family is otherwise complete:
+  freeze, min-bump, max-bump, hold, cel, codeowners, required-checks,
+  approvals, vuln-scan.

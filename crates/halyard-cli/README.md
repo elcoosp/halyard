@@ -479,6 +479,16 @@ with `--approvals-from-forge`:
 halyard check --gates --approvals-from-forge
 ```
 
+A `vuln-scan` gate (M12 step 7, ADR-0074) checks every selected pending
+release's target version against an advisory-database export
+(`halyard-advisories/v1`: `{"id", "package", "affected": ["<semver
+range>"], "severity"}`) passed with `--advisories-file <PATH>`; a hit,
+an unreadable export or no export at all fails the gate closed:
+
+```bash
+halyard check --gates --advisories-file advisories.json
+```
+
 Each gate reports a verdict with its subjects in the human,
 `halyard-policy/v1` JSON and GHA formats; a selector matching no
 workspace package fails closed (`E-CFG-POLICY` on a malformed entry,

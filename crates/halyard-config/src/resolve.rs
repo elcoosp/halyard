@@ -875,7 +875,31 @@ fn policy_kind_of(
         PolicyKindCfg::Codeowners => codeowners_kind_of(entry, label, packages),
         PolicyKindCfg::RequiredChecks => required_checks_kind_of(entry, label),
         PolicyKindCfg::Approvals => approvals_kind_of(entry, label, packages),
+        PolicyKindCfg::VulnScan => vuln_scan_kind_of(entry, label, packages),
     }
+}
+
+/// The `vuln-scan` gate (M12 step 7, ADR-0074): `packages` selects the
+/// releases to scan and nothing else.
+fn vuln_scan_kind_of(
+    entry: &crate::model::PolicyCfg,
+    label: &str,
+    packages: Vec<String>,
+) -> Result<halyard_core::policy::GateKind, ConfigError> {
+    if entry.start.is_some()
+        || entry.end.is_some()
+        || entry.min.is_some()
+        || entry.max.is_some()
+        || entry.expr.is_some()
+        || entry.file.is_some()
+        || !entry.checks.is_empty()
+    {
+        return Err(policy_fail(label, "a vuln-scan gate takes only `packages`"));
+    }
+    if packages.is_empty() {
+        return Err(policy_fail(label, "`packages` must name at least one glob"));
+    }
+    Ok(halyard_core::policy::GateKind::VulnScan { packages })
 }
 
 /// The `approvals` gate (M12 step 6, ADR-0073): `packages` selects the

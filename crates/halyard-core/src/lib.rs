@@ -48,6 +48,8 @@
 //!   `required-checks` gate (M12 step 4, ADR-0071).
 //! * [`approvals`] — the PR-review document behind the `approvals`
 //!   gate (M12 step 6, ADR-0073).
+//! * [`advisories`] — the advisory-database document behind the
+//!   `vuln-scan` gate (M12 step 7, ADR-0074).
 //! * [`tool_graph`] — the Turborepo/Nx/Bazel graph helpers: parse the
 //!   tools' emitted graphs and reconcile them against the workspace
 //!   graph (M10 step 3, ADR-0066).
@@ -56,6 +58,7 @@
 //! * [`link`] — polyglot link rules (§6.5, M1.7).
 #![forbid(unsafe_code)]
 
+pub mod advisories;
 pub mod affected;
 pub mod approvals;
 pub mod bitset;

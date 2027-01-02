@@ -414,7 +414,7 @@
               "type": "null"
             }
           ],
-          "description": "Gate kind: `freeze` | `min-bump` | `max-bump` | `hold` | `cel` |\n`codeowners` | `required-checks` | `approvals`."
+          "description": "Gate kind: `freeze` | `min-bump` | `max-bump` | `hold` | `cel` |\n`codeowners` | `required-checks` | `approvals` | `vuln-scan`."
         },
         "max": {
           "anyOf": [
@@ -491,6 +491,11 @@
         {
           "const": "approvals",
           "description": "Every CODEOWNER of a selected pending release must have approved.",
+          "type": "string"
+        },
+        {
+          "const": "vuln-scan",
+          "description": "Selected pending releases must not hit an advisory.",
           "type": "string"
         },
         {
