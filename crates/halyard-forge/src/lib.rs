@@ -225,6 +225,24 @@ pub trait Forge: Send + Sync {
         Err(ForgeError::unsupported(std::any::type_name::<Self>()))
     }
 
+    /// The reviews the pull request `number` received (the approval
+    /// state behind the `approvals` gate, M12 step 6, ADR-0073): each
+    /// row a [`halyard_core::approvals::Review`] — the reviewer's handle
+    /// and the review state (`approved`, `changes_requested`, …).
+    ///
+    /// The trait default is the documented honest decline
+    /// ([`ForgeError::Unsupported`], `E-FORGE-UNSUPPORTED`), mirroring
+    /// [`Forge::check_runs`].
+    ///
+    /// # Errors
+    ///
+    /// [`ForgeError::Unsupported`] by default; adapter-specific failures
+    /// otherwise.
+    fn pr_reviews(&self, number: u64) -> Result<Vec<halyard_core::approvals::Review>, ForgeError> {
+        let _ = number;
+        Err(ForgeError::unsupported(std::any::type_name::<Self>()))
+    }
+
     /// The adapter's API budget snapshot (§11.5 end-of-run usage
     /// summary). A read — real adapters fill from response headers.
     fn rate_limit(&self) -> RateInfo;

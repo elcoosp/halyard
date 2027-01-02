@@ -469,6 +469,16 @@ renders the runs as the same `halyard-checks/v1` document; it needs live
 forge credentials (the decline names the env) and conflicts with
 `--checks-file`.
 
+An `approvals` gate (M12 step 6, ADR-0073) requires every CODEOWNER of
+each selected pending release's manifest to have approved the pull
+request (the latest review per author decides; a team owner cannot be
+verified offline and fails closed). The reviews arrive from the forge
+with `--approvals-from-forge`:
+
+```bash
+halyard check --gates --approvals-from-forge
+```
+
 Each gate reports a verdict with its subjects in the human,
 `halyard-policy/v1` JSON and GHA formats; a selector matching no
 workspace package fails closed (`E-CFG-POLICY` on a malformed entry,

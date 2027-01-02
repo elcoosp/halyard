@@ -4441,3 +4441,29 @@ Status values: `not started` / `partial` / `done` / `blocked`.
   walk's page loop.
 - **Recorded limit.** The approval state and the vulnerability scan stay
   the network-bound M12 items.
+
+### 2027-01-02 — M12 step 6: approvals gate over the forge review state (ADR-0073)
+
+- **The report (`halyard_core::approvals`).** The `halyard-approvals/v1`
+  document (`{"schema": …, "reviews": [{"author": "@alice", "state": "approved"}]}`)
+  parsed fail-closed; handles lowered and `@`-stripped; **the latest
+  review per author decides** (a later `changes_requested` withdraws an
+  approval); only `approved` counts.
+- **The seam.** `Forge::pr_reviews(number)` (default honest decline);
+  the GitHub adapter reads `GET /repos/{owner}/{repo}/pulls/{number}/reviews?per_page=100`,
+  the governor forwards it, `MemoryForge::set_reviews` seeds it.
+- **The gate (`kind = "approvals"`, `packages`).** Every CODEOWNER of a
+  selected pending release's manifest must have approved; no report, no
+  CODEOWNERS document, an unowned or unknown manifest path, a missing
+  approval and a **team owner** fail closed naming the package/owner.
+- **The CLI.** `halyard check --gates --approvals-from-forge` resolves
+  the PR on the head branch (`find_release_pr`), reads its reviews and
+  renders the document the gate reads; live-only, the credential
+  decline names the env, and no open PR is a refusal.
+- **Tests.** 3 report unit tests, 1 policy test (approved / missing /
+  withdrawn / no report / nothing pending / team owner), 2 config
+  resolve tests, 1 CLI e2e over the loopback mock forge (pass and a
+  non-owner approval failing).
+- **Recorded limits.** Team-owner membership and review pagination past
+  100 reviews; the vulnerability scan stays the last network-bound M12
+  item.

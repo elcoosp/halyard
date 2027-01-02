@@ -730,6 +730,31 @@ impl<T: HttpTransport> Forge for GitHubRestForge<T> {
         }
     }
 
+    fn pr_reviews(&self, number: u64) -> Result<Vec<halyard_core::approvals::Review>, ForgeError> {
+        // The reviews list caps at 100 per page; a PR with more than one
+        // page of reviews is rare enough that the first page is the
+        // documented read (the walk of check runs is the paginated one).
+        const PAGE: usize = 100;
+        let mut state = self.state();
+        let path = format!(
+            "{}/pulls/{number}/reviews?per_page={PAGE}",
+            self.endpoint.repo_prefix()
+        );
+        let headers = self.headers(&mut state)?;
+        let request = HttpRequest {
+            method: "GET",
+            url: self.endpoint.url(&path),
+            headers,
+            body: None,
+        };
+        let response = self.call(&mut state, "GET", request)?;
+        if !(200..300).contains(&response.status) {
+            return Err(Self::map_status(&response, "the reviews probe"));
+        }
+        let reviews = wire::parse_reviews(&response.body)?;
+        Ok(wire::review_rows(&reviews))
+    }
+
     fn upsert_pr_comment(&self, spec: &CommentSpec) -> Result<PrComment, ForgeError> {
         // The scan's page size (the GitHub comment list caps at 100).
         const PAGE: usize = 100;

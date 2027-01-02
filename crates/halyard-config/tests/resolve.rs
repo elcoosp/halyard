@@ -1700,3 +1700,65 @@ checks = ["test"]
     .expect_err("a cel gate with checks refuses");
     assert_eq!(error.code(), "E-CFG-POLICY");
 }
+
+// ---------------------------------------------------------------------------
+// M12 step 6 (ADR-0073): the `approvals` gate — the selector and nothing
+// else.
+// ---------------------------------------------------------------------------
+
+#[test]
+fn an_approvals_gate_resolves_its_selector() -> Result<(), Box<dyn Error>> {
+    let src = r#"
+[[policy]]
+id = "owners-approved"
+kind = "approvals"
+packages = ["core-*"]
+"#;
+    let resolved = resolve(&[Layer::Defaults, Layer::File(policy_config(src)?)])?;
+    let gate = resolved.policy_gates.first().ok_or("one gate")?;
+    assert!(
+        matches!(&gate.kind, halyard_core::policy::GateKind::Approvals { packages }
+            if packages == &vec!["core-*".to_owned()]),
+        "the selector rides the gate: {:?}",
+        gate.kind
+    );
+    Ok(())
+}
+
+#[test]
+fn an_approvals_gate_without_packages_or_with_other_fields_refuses() {
+    let empty = r#"
+[[policy]]
+id = "owners-approved"
+kind = "approvals"
+"#;
+    let error = resolve(&[
+        Layer::Defaults,
+        Layer::File(policy_config(empty).expect("parses")),
+    ])
+    .expect_err("a selector-less approvals gate refuses");
+    assert_eq!(error.code(), "E-CFG-POLICY");
+    assert!(
+        error
+            .to_string()
+            .contains("`packages` must name at least one glob")
+    );
+
+    let extra = r#"
+[[policy]]
+id = "owners-approved"
+kind = "approvals"
+packages = ["core-*"]
+checks = ["test"]
+"#;
+    let error = resolve(&[
+        Layer::Defaults,
+        Layer::File(policy_config(extra).expect("parses")),
+    ])
+    .expect_err("an approvals gate with checks refuses");
+    assert_eq!(error.code(), "E-CFG-POLICY");
+    assert!(
+        error.to_string().contains("takes only `packages`"),
+        "the reason names the kind's fields: {error}"
+    );
+}

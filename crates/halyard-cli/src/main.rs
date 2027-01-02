@@ -318,6 +318,11 @@ enum Command {
         /// the decline names the missing credential.
         #[arg(long, requires = "gates")]
         checks_from_forge: bool,
+        /// Fetch the PR's reviews from the forge for the `approvals`
+        /// gates (M12 step 6, ADR-0073): live-only, the decline names
+        /// the missing credential.
+        #[arg(long, requires = "gates")]
+        approvals_from_forge: bool,
     },
     /// The affected-package selector (§16.3, M10 step 1, ADR-0032): the
     /// packages a change touches — directly (pending commits since the
@@ -4359,8 +4364,17 @@ struct CheckFlags {
     comment: bool,
     /// `--exit-code`: exit 3 when a release is pending.
     exit_code: bool,
-    /// `--checks-from-forge`: fetch the check runs from the forge.
-    checks_from_forge: bool,
+    /// The two live forge fetches the gates can ask for.
+    forge_fetches: ForgeFetches,
+}
+
+/// The live inputs `check --gates` can fetch from the forge.
+#[derive(Clone, Copy, Debug)]
+struct ForgeFetches {
+    /// `--checks-from-forge`: the head's check runs.
+    checks: bool,
+    /// `--approvals-from-forge`: the PR's reviews.
+    approvals: bool,
 }
 
 /// Unpacks the `check` flags from the parsed command and runs it.
@@ -4373,6 +4387,7 @@ fn cmd_check_command(cli: &Cli, profiler: &mut Profiler) -> Result<ExitCode, Cli
         gates,
         checks_file,
         checks_from_forge,
+        approvals_from_forge,
     } = &cli.command
     else {
         return Ok(ExitCode::SUCCESS);
@@ -4385,7 +4400,10 @@ fn cmd_check_command(cli: &Cli, profiler: &mut Profiler) -> Result<ExitCode, Cli
             mode: CheckMode::of(*commits, *gates),
             comment: *comment,
             exit_code: *exit_code,
-            checks_from_forge: *checks_from_forge,
+            forge_fetches: ForgeFetches {
+                checks: *checks_from_forge,
+                approvals: *approvals_from_forge,
+            },
         },
         checks_file.as_deref(),
     )
@@ -4412,7 +4430,7 @@ fn cmd_check(
     let pending = !plan.releases.is_empty();
     let plan_config: PlanConfig = context.config.plan_config();
     if matches!(flags.mode, CheckMode::Gates) {
-        return render_policy_gates(cli, &context, &plan, checks_file, flags.checks_from_forge);
+        return render_policy_gates(cli, &context, &plan, checks_file, flags.forge_fetches);
     }
     if matches!(flags.mode, CheckMode::Commits) {
         let rows = check::pending_commit_rows(
@@ -4472,7 +4490,7 @@ fn render_policy_gates(
     context: &Context,
     plan: &halyard_core::Plan,
     checks_file: Option<&std::path::Path>,
-    checks_from_forge: bool,
+    forge_fetches: ForgeFetches,
 ) -> Result<ExitCode, CliError> {
     if context.config.policy_gates.is_empty() {
         return Err(CliError::new(
@@ -4499,7 +4517,12 @@ fn render_policy_gates(
         })
         .collect();
     let codeowners = read_codeowners(&context.config.policy_gates);
-    let checks = if checks_from_forge {
+    let approvals = if forge_fetches.approvals {
+        Some(fetch_reviews()?)
+    } else {
+        None
+    };
+    let checks = if forge_fetches.checks {
         Some(fetch_check_runs()?)
     } else {
         checks_file
@@ -4534,6 +4557,7 @@ fn render_policy_gates(
             releases: &plan.releases,
             codeowners: codeowners.as_deref(),
             checks: checks.as_deref(),
+            approvals: approvals.as_deref(),
             now_unix,
         },
     );
@@ -4575,6 +4599,50 @@ fn fetch_check_runs() -> Result<String, CliError> {
         .check_runs(&head)
         .map_err(|error| CliError::new(error.code(), error.to_string()))?;
     Ok(halyard_core::checks::render(&runs))
+}
+
+/// Fetches the pull request's reviews from the forge (M12 step 6,
+/// ADR-0073) and renders them as the `halyard-approvals/v1` document the
+/// `approvals` gate reads. Live-only: without credentials the decline
+/// names the missing env; no open PR on the head branch is a refusal,
+/// not a pretended approval list.
+fn fetch_reviews() -> Result<String, CliError> {
+    let env = forge_credentials().map_err(|error| {
+        CliError::new(
+            "E-CLI-GATES",
+            format!(
+                "`check --gates --approvals-from-forge` reads the pull request's reviews, \
+                 which needs live forge credentials — {error}; configure the GitHub App env \
+                 or export GITHUB_TOKEN (or HALYARD_FORGE_TOKEN) and re-run `halyard doctor` \
+                 to verify"
+            ),
+        )
+    })?;
+    let inner: Box<dyn halyard_forge::Forge> = live_forge(env);
+    let (clock, sleeper) = halyard_forge::governor::system_time();
+    let governor =
+        halyard_forge::Governor::new(inner.as_ref(), governor_policy_from_env()?, clock, sleeper);
+    let forge: &dyn halyard_forge::Forge = &governor;
+    let head = comment_head_branch("approvals-from-forge")?;
+    let branch = halyard_forge::BranchName::new(&head)
+        .map_err(|e| CliError::new(e.code(), e.to_string()))?;
+    let found = forge
+        .find_release_pr(&branch)
+        .map_err(|error| CliError::new(error.code(), error.to_string()))?;
+    let Some(pr) = found else {
+        return Err(CliError::new(
+            "E-CLI-GATES",
+            format!(
+                "no open pull request on head branch {head} — the approvals gate reads the \
+                 reviews of the PR under review, and inventing an approval list would defeat \
+                 the gate"
+            ),
+        ));
+    };
+    let reviews = forge
+        .pr_reviews(pr.number)
+        .map_err(|error| CliError::new(error.code(), error.to_string()))?;
+    Ok(halyard_core::approvals::render(&reviews))
 }
 
 /// Reads the repository's CODEOWNERS document for the `codeowners`

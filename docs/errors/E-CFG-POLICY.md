@@ -14,7 +14,8 @@ pending plan (AGENTS.md M12 step 1: release gates as code).
 - the `id` is missing, empty, carries whitespace, or repeats an earlier
   gate's `id`;
 - the `kind` is missing or is not one of `freeze`, `min-bump`,
-  `max-bump`, `hold`, `cel`, `codeowners`, `required-checks`;
+  `max-bump`, `hold`, `cel`, `codeowners`, `required-checks`,
+  `approvals`;
 - a `freeze` gate has a `start` or `end` that is not a strict RFC 3339
   UTC timestamp (`YYYY-MM-DDTHH:MM:SSZ`), has `start >= end`, or carries
   `packages`/`min`/`max` (a freeze is workspace-wide, half-open
@@ -34,7 +35,9 @@ pending plan (AGENTS.md M12 step 1: release gates as code).
   names an absolute or `..` `file` path, or two codeowners gates name
   different files (ADR-0070);
 - a `required-checks` gate lacks `checks`, repeats a check, carries
-  another kind's fields, or any other kind carries `checks` (ADR-0071).
+  another kind's fields, or any other kind carries `checks` (ADR-0071);
+- an `approvals` gate lacks `packages`, or carries anything else
+  (ADR-0073).
 
 ## Fix
 

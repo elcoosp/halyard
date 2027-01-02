@@ -59,7 +59,7 @@ pub struct PolicyCfg {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub id: Option<String>,
     /// Gate kind: `freeze` | `min-bump` | `max-bump` | `hold` | `cel` |
-    /// `codeowners` | `required-checks`.
+    /// `codeowners` | `required-checks` | `approvals`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kind: Option<PolicyKindCfg>,
     /// Freeze window start, RFC 3339 UTC (`YYYY-MM-DDTHH:MM:SSZ`).
@@ -107,6 +107,8 @@ pub enum PolicyKindCfg {
     Cel,
     /// Selected pending releases must have a CODEOWNER.
     Codeowners,
+    /// Every CODEOWNER of a selected pending release must have approved.
+    Approvals,
     /// The named checks must all have succeeded.
     RequiredChecks,
 }

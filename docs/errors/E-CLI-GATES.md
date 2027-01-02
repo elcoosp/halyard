@@ -23,6 +23,9 @@ cannot be read for the freeze windows.
   fetch is live-only and declines instead of pretending. (A forge that
   refuses the query reports its own `E-FORGE-*` code instead: `404` is
   `E-FORGE-AUTH`, a transport failure `E-FORGE-TRANSPORT`.)
+- `--approvals-from-forge` was given without live forge credentials, or
+  no open pull request exists on the head branch — the approvals gate
+  reads the reviews of the PR under review and never invents a list.
 
 ## Fix
 
@@ -36,4 +39,5 @@ Add at least one `[[policy]]` gate to `halyard.toml` (see
 halyard check --gates
 halyard check --gates --checks-file checks.json
 halyard check --gates --checks-from-forge
+halyard check --gates --approvals-from-forge
 ```

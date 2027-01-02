@@ -79,6 +79,7 @@ struct Inner {
     releases: Vec<Release>,
     comments: Vec<StoredComment>,
     checks: Vec<halyard_core::checks::CheckResult>,
+    reviews: Vec<halyard_core::approvals::Review>,
     commits: Vec<RecordedCommit>,
     next_commit: u64,
     calls: Vec<CallRecord>,
@@ -109,6 +110,12 @@ impl MemoryForge {
     /// ADR-0072).
     pub fn set_check_runs(&self, checks: Vec<halyard_core::checks::CheckResult>) {
         self.state().checks = checks;
+    }
+
+    /// Seeds the pull request reviews the forge reports (the
+    /// `pr_reviews` seam, ADR-0073).
+    pub fn set_reviews(&self, reviews: Vec<halyard_core::approvals::Review>) {
+        self.state().reviews = reviews;
     }
 
     /// Arms (`Some`) or disarms (`None`) the failpoint: while armed, every
@@ -359,6 +366,15 @@ impl Forge for MemoryForge {
             return Err(failure);
         }
         Ok(state.checks.clone())
+    }
+
+    fn pr_reviews(&self, number: u64) -> Result<Vec<halyard_core::approvals::Review>, ForgeError> {
+        let mut state = self.state();
+        Self::record(&mut state, "pr_reviews", &number.to_string());
+        if let Some(failure) = state.failure.clone() {
+            return Err(failure);
+        }
+        Ok(state.reviews.clone())
     }
 
     fn rate_limit(&self) -> RateInfo {

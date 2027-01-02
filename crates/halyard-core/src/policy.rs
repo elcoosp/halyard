@@ -70,6 +70,12 @@ pub enum GateKind {
         /// The expression text (validated at config resolve).
         expr: String,
     },
+    /// Every CODEOWNER of a selected pending release must have approved
+    /// the pull request (M12 step 6, ADR-0073).
+    Approvals {
+        /// Package-name globs.
+        packages: Vec<String>,
+    },
     /// Every named check must have a `success` conclusion in the
     /// checks report (M12 step 4, ADR-0071).
     RequiredChecks {
@@ -98,6 +104,7 @@ impl GateKind {
             Self::Cel { .. } => "cel",
             Self::Codeowners { .. } => "codeowners",
             Self::RequiredChecks { .. } => "required-checks",
+            Self::Approvals { .. } => "approvals",
         }
     }
 
@@ -109,7 +116,8 @@ impl GateKind {
             Self::MinBump { packages, .. }
             | Self::MaxBump { packages, .. }
             | Self::Hold { packages }
-            | Self::Codeowners { packages, .. } => Some(packages),
+            | Self::Codeowners { packages, .. }
+            | Self::Approvals { packages } => Some(packages),
         }
     }
 }
@@ -161,6 +169,9 @@ pub struct PolicyInputs<'a> {
     pub codeowners: Option<&'a str>,
     /// The checks report text (`halyard-checks/v1`), when one was given.
     pub checks: Option<&'a str>,
+    /// The PR-review report text (`halyard-approvals/v1`), when one was
+    /// given.
+    pub approvals: Option<&'a str>,
     /// The clock input (Unix seconds, UTC).
     pub now_unix: u64,
 }
@@ -189,6 +200,7 @@ pub fn evaluate(
             releases,
             codeowners: None,
             checks: None,
+            approvals: None,
             now_unix,
         },
     )
@@ -216,6 +228,7 @@ fn evaluate_one(gate: &PolicyGate, inputs: &PolicyInputs<'_>) -> GateVerdict {
         }
         GateKind::Cel { expr } => cel_verdict(expr, inputs),
         GateKind::RequiredChecks { checks } => checks_verdict(checks, inputs),
+        GateKind::Approvals { packages } => approvals_verdict(packages, inputs),
         GateKind::Codeowners { packages, file } => {
             codeowners_verdict(packages, file.as_deref(), inputs)
         }
@@ -393,7 +406,8 @@ fn selection_verdict(gate: &PolicyGate, inputs: &PolicyInputs<'_>) -> (bool, Vec
         GateKind::Freeze { .. }
         | GateKind::Cel { .. }
         | GateKind::Codeowners { .. }
-        | GateKind::RequiredChecks { .. } => (true, Vec::new(), "no condition".to_owned()),
+        | GateKind::RequiredChecks { .. }
+        | GateKind::Approvals { .. } => (true, Vec::new(), "no condition".to_owned()),
     }
 }
 
@@ -502,6 +516,142 @@ fn checks_verdict(required: &[String], inputs: &PolicyInputs<'_>) -> (bool, Vec<
             failed.join(", ")
         ),
     )
+}
+
+/// The `approvals` gate: every CODEOWNER of each selected pending
+/// release's manifest must have approved the pull request (the forge's
+/// "require review from Code Owners" rule). No review report, no
+/// CODEOWNERS document, an unowned path, a missing approval or a team
+/// owner (whose membership cannot be resolved offline) all fail closed.
+fn approvals_verdict(
+    patterns: &[String],
+    inputs: &PolicyInputs<'_>,
+) -> (bool, Vec<String>, String) {
+    if patterns.is_empty() {
+        return (
+            false,
+            Vec::new(),
+            "the gate selects no package (an empty `packages` list can never pass)".to_owned(),
+        );
+    }
+    if let Some(unmatched) = unmatched_pattern(patterns, inputs.workspace_packages) {
+        return (
+            false,
+            Vec::new(),
+            format!("package pattern {unmatched:?} matches no workspace package"),
+        );
+    }
+    let selected = selected_releases(patterns, inputs.releases);
+    if selected.is_empty() {
+        return (
+            true,
+            Vec::new(),
+            "no selected package is releasing".to_owned(),
+        );
+    }
+    let Some(text) = inputs.approvals else {
+        return (
+            false,
+            Vec::new(),
+            "no review report was given — pass one with `--approvals-from-forge`".to_owned(),
+        );
+    };
+    let report = match crate::approvals::parse(text) {
+        Ok(report) => report,
+        Err(reason) => {
+            return (
+                false,
+                Vec::new(),
+                format!("the review report does not parse: {reason}"),
+            );
+        }
+    };
+    let Some(owners_text) = inputs.codeowners else {
+        return (
+            false,
+            Vec::new(),
+            "no CODEOWNERS document is readable — the approvals gate cannot tell who must \
+             approve"
+                .to_owned(),
+        );
+    };
+    let rules = match crate::codeowners::parse(owners_text) {
+        Ok(rules) => rules,
+        Err(reason) => {
+            return (
+                false,
+                Vec::new(),
+                format!("the CODEOWNERS document does not parse: {reason}"),
+            );
+        }
+    };
+    let approved = crate::approvals::approved_by(&report);
+    let mut failures: Vec<String> = Vec::new();
+    let mut subjects: Vec<String> = Vec::new();
+    for release in &selected {
+        let mut missing = missing_approvals(&rules, inputs, &approved, &release.package);
+        if !missing.is_empty() {
+            subjects.push(release.package.clone());
+            failures.append(&mut missing);
+        }
+    }
+    if failures.is_empty() {
+        return (
+            true,
+            Vec::new(),
+            format!(
+                "{} pending release path(s) approved by their CODEOWNER",
+                selected.len()
+            ),
+        );
+    }
+    subjects.sort_unstable();
+    subjects.dedup();
+    (
+        false,
+        subjects,
+        format!(
+            "{} approval(s) missing: {}",
+            failures.len(),
+            failures.join(", ")
+        ),
+    )
+}
+
+/// The approval failures for one releasing package: its manifest's
+/// CODEOWNERS rule, each owner's approval (a team owner cannot be
+/// resolved from the review list — fail closed), and the no-manifest /
+/// unowned paths.
+fn missing_approvals(
+    rules: &[crate::codeowners::Rule],
+    inputs: &PolicyInputs<'_>,
+    approved: &std::collections::BTreeSet<String>,
+    package: &str,
+) -> Vec<String> {
+    let manifest = inputs
+        .package_manifests
+        .iter()
+        .find(|(name, _)| *name == package)
+        .map(|(_, path)| *path);
+    let Some(manifest) = manifest else {
+        return vec![format!("{package} (no manifest path)")];
+    };
+    let Some(rule) = crate::codeowners::owner_of(rules, manifest) else {
+        return vec![format!("{package} ({manifest}) has no CODEOWNER")];
+    };
+    let mut failures = Vec::new();
+    for owner in &rule.owners {
+        if owner.trim_start_matches('@').contains('/') {
+            failures.push(format!(
+                "{package}: team owner {owner} cannot be verified from the review list"
+            ));
+            continue;
+        }
+        if !approved.contains(&crate::approvals::normalize(owner)) {
+            failures.push(format!("{package}: {owner} has not approved"));
+        }
+    }
+    failures
 }
 
 /// The `codeowners` gate: every selected pending release's manifest
@@ -1132,6 +1282,7 @@ mod tests {
             releases: &releases,
             codeowners,
             checks: None,
+            approvals: None,
             now_unix: 0,
         };
         let owned = evaluate_with(
@@ -1226,6 +1377,7 @@ mod tests {
             releases: &releases,
             codeowners: None,
             checks,
+            approvals: None,
             now_unix: 0,
         };
         let ok = evaluate_with(
@@ -1294,5 +1446,106 @@ mod tests {
             },
         );
         assert!(idle.passed, "nothing pending: nothing to gate");
+    }
+
+    #[test]
+    fn an_approvals_gate_requires_every_codeowner_to_approve() {
+        let release = |package: &str| PlanRelease {
+            package: package.to_owned(),
+            ecosystem: "cargo".to_owned(),
+            from: "1.0.0".to_owned(),
+            to: "1.1.0".to_owned(),
+            bump: Bump::Minor,
+            tag: format!("{package}-v1.1.0"),
+            reasons: Vec::new(),
+            changelog: None,
+            publish: None,
+        };
+        let gate = PolicyGate {
+            id: "owners-approved".to_owned(),
+            kind: GateKind::Approvals {
+                packages: vec!["core*".to_owned()],
+            },
+        };
+        let names = ["core"];
+        let manifests = [("core", "crates/core/Cargo.toml")];
+        let releases = [release("core")];
+        let owners = Some("* @lead @backup\n/crates/core/** @lead\n");
+        let inputs = |approvals: Option<&'static str>| PolicyInputs {
+            workspace_packages: &names,
+            package_manifests: &manifests,
+            releases: &releases,
+            codeowners: owners,
+            checks: None,
+            approvals,
+            now_unix: 0,
+        };
+        let approved = evaluate_with(
+            std::slice::from_ref(&gate),
+            &inputs(Some(
+                r#"{"reviews":[{"author":"@Lead","state":"approved"}]}"#,
+            )),
+        );
+        assert!(approved.passed, "{approved:?}");
+        let missing = evaluate_with(
+            std::slice::from_ref(&gate),
+            &inputs(Some(
+                r#"{"reviews":[{"author":"@backup","state":"approved"}]}"#,
+            )),
+        );
+        assert!(
+            !missing.passed,
+            "the CODEOWNER has not approved: {missing:?}"
+        );
+        assert!(
+            missing
+                .gates
+                .first()
+                .is_some_and(|g| g.detail.contains("@lead has not approved")),
+            "{missing:?}"
+        );
+        let withdrawn = evaluate_with(
+            std::slice::from_ref(&gate),
+            &inputs(Some(
+                r#"{"reviews":[{"author":"@lead","state":"approved"},
+                    {"author":"@lead","state":"changes_requested"}]}"#,
+            )),
+        );
+        assert!(
+            !withdrawn.passed,
+            "a later changes_requested withdraws the approval: {withdrawn:?}"
+        );
+        let no_report = evaluate_with(std::slice::from_ref(&gate), &inputs(None));
+        assert!(!no_report.passed, "no review report fails closed");
+        let nothing = evaluate_with(
+            std::slice::from_ref(&gate),
+            &PolicyInputs {
+                releases: &[],
+                ..inputs(None)
+            },
+        );
+        assert!(nothing.passed, "nothing pending: nothing to approve");
+        let team_gate = PolicyGate {
+            id: "team".to_owned(),
+            kind: GateKind::Approvals {
+                packages: vec!["core".to_owned()],
+            },
+        };
+        let team = evaluate_with(
+            std::slice::from_ref(&team_gate),
+            &PolicyInputs {
+                codeowners: Some("* @org/team\n"),
+                ..inputs(Some(
+                    r#"{"reviews":[{"author":"@lead","state":"approved"}]}"#,
+                ))
+            },
+        );
+        assert!(!team.passed, "a team owner cannot be verified offline");
+        assert!(
+            team.gates
+                .first()
+                .is_some_and(|g| g.detail.contains("team owner @org/team")),
+            "{team:?}"
+        );
     }
 }

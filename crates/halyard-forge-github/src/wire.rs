@@ -378,6 +378,67 @@ pub fn check_results(runs: &RestCheckRuns) -> Vec<halyard_core::checks::CheckRes
         .collect()
 }
 
+/// One pull request review as the GitHub reviews API reports it.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Deserialize)]
+pub struct RestReview {
+    /// The reviewer (`{"login": "alice"}`); a deleted account may carry
+    /// no user at all.
+    #[serde(default)]
+    pub user: Option<RestUser>,
+    /// The review state (`APPROVED`, `CHANGES_REQUESTED`, `COMMENTED`, …).
+    #[serde(default)]
+    pub state: Option<String>,
+}
+
+/// The `user` object a review carries.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Deserialize)]
+pub struct RestUser {
+    /// The account login.
+    #[serde(default)]
+    pub login: Option<String>,
+}
+
+/// Parses a pull request reviews list (`GET
+/// /repos/{owner}/{repo}/pulls/{number}/reviews`).
+///
+/// # Errors
+///
+/// [`ForgeError::Transport`] when the body is not the documented JSON
+/// array.
+pub fn parse_reviews(body: &str) -> Result<Vec<RestReview>, ForgeError> {
+    serde_json::from_str(body)
+        .map_err(|error| ForgeError::transport(format!("unparseable reviews body: {error}")))
+}
+
+/// The gate-facing rows of a reviews response: each reviewer's handle
+/// (`@login`) and the review state, lowercased.
+#[must_use]
+pub fn review_rows(reviews: &[RestReview]) -> Vec<halyard_core::approvals::Review> {
+    let state_of = |state: &str| -> String {
+        if state.eq_ignore_ascii_case("approved") {
+            "approved".to_owned()
+        } else if state.eq_ignore_ascii_case("changes_requested") {
+            "changes_requested".to_owned()
+        } else {
+            state.trim().to_ascii_lowercase()
+        }
+    };
+    reviews
+        .iter()
+        .filter_map(|review| {
+            let login = review.user.as_ref()?.login.as_deref()?.trim();
+            if login.is_empty() {
+                return None;
+            }
+            let state = review.state.as_deref().unwrap_or_default();
+            Some(halyard_core::approvals::Review::new(
+                &format!("@{login}"),
+                &state_of(state),
+            ))
+        })
+        .collect()
+}
+
 /// Parses a created/updated comment body.
 ///
 /// # Errors

@@ -874,7 +874,34 @@ fn policy_kind_of(
         }
         PolicyKindCfg::Codeowners => codeowners_kind_of(entry, label, packages),
         PolicyKindCfg::RequiredChecks => required_checks_kind_of(entry, label),
+        PolicyKindCfg::Approvals => approvals_kind_of(entry, label, packages),
     }
+}
+
+/// The `approvals` gate (M12 step 6, ADR-0073): `packages` selects the
+/// releases whose CODEOWNERs must have approved; nothing else.
+fn approvals_kind_of(
+    entry: &crate::model::PolicyCfg,
+    label: &str,
+    packages: Vec<String>,
+) -> Result<halyard_core::policy::GateKind, ConfigError> {
+    if entry.start.is_some()
+        || entry.end.is_some()
+        || entry.min.is_some()
+        || entry.max.is_some()
+        || entry.expr.is_some()
+        || entry.file.is_some()
+        || !entry.checks.is_empty()
+    {
+        return Err(policy_fail(
+            label,
+            "an approvals gate takes only `packages`",
+        ));
+    }
+    if packages.is_empty() {
+        return Err(policy_fail(label, "`packages` must name at least one glob"));
+    }
+    Ok(halyard_core::policy::GateKind::Approvals { packages })
 }
 
 /// The `required-checks` gate (M12 step 4, ADR-0071): a non-empty,

@@ -407,6 +407,10 @@ impl Forge for Governor<'_> {
         self.forward("check_runs", false, || self.forge.check_runs(reference))
     }
 
+    fn pr_reviews(&self, number: u64) -> Result<Vec<halyard_core::approvals::Review>, ForgeError> {
+        self.forward("pr_reviews", false, || self.forge.pr_reviews(number))
+    }
+
     fn rate_limit(&self) -> RateInfo {
         // A read of the adapter's budget snapshot: not paced, not
         // budgeted, not retried (§11.4 — the read-only accessor).

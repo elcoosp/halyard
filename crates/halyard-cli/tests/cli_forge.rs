@@ -599,6 +599,91 @@ fn check_gates_from_forge_walks_every_check_run_page() -> Result<(), BoxError> {
     Ok(())
 }
 
+/// M12 step 6 (ADR-0073): `check --gates --approvals-from-forge` reads
+/// the pull request's reviews and the `approvals` gate requires every
+/// CODEOWNER of the releasing manifest to have approved.
+#[test]
+fn check_gates_approvals_from_forge_reads_the_pr_reviews() -> Result<(), BoxError> {
+    let mut fx = build_workspace("gates-approvals")?;
+    fx.tag_annotated("v0.1.0", "solo v0.1.0")?;
+    fx.commit_with(&CommitSpec::files(
+        vec![(
+            "src/lib.rs".to_owned(),
+            "pub const C: usize = 2;\n".to_owned(),
+        )],
+        "feat: extend the crate surface",
+    ))?;
+    fx.write(
+        "halyard.toml",
+        "[[policy]]\nid = \"owners\"\nkind = \"approvals\"\npackages = [\"solo\"]\n",
+    )?;
+    fx.write(".github/CODEOWNERS", "* @lead\n")?;
+    fx.stage_all()?;
+    fx.commit("chore: configure the approvals gate")?;
+    fx.run_git(&[
+        "remote",
+        "add",
+        "origin",
+        "https://github.com/octo/halyard-demo.git",
+    ])?;
+    probe_offline_origin(&mut fx)?;
+    let branch = fx
+        .run_git(&["rev-parse", "--abbrev-ref", "HEAD"])?
+        .trim()
+        .to_owned();
+    let approved = r#"[{"user":{"login":"lead"},"state":"APPROVED"}]"#.to_owned();
+    let (_forge, api, server) = FakeForge::new(vec![
+        (200, format!("[{}]", pr_body(9, &branch))),
+        (200, approved),
+    ])?;
+    let (code, out) = halyard_with_env(
+        fx.root(),
+        &[
+            "check",
+            "--gates",
+            "--approvals-from-forge",
+            "--format",
+            "json",
+        ],
+        &[
+            ("GITHUB_API_URL", &api),
+            ("HALYARD_FORGE_TOKEN", "smoke-token"),
+        ],
+    )?;
+    server.join().expect("the fake forge served the lookups");
+    assert_eq!(code, 0, "the CODEOWNER approved: {out}");
+    assert!(
+        out.contains("\"kind\": \"approvals\""),
+        "the approvals gate rides the report: {out}"
+    );
+
+    let (_forge, api, server) = FakeForge::new(vec![
+        (200, format!("[{}]", pr_body(9, &branch))),
+        (
+            200,
+            r#"[{"user":{"login":"someone-else"},"state":"APPROVED"}]"#.to_owned(),
+        ),
+    ])?;
+    let (code, out) = halyard_with_env(
+        fx.root(),
+        &["check", "--gates", "--approvals-from-forge"],
+        &[
+            ("GITHUB_API_URL", &api),
+            ("HALYARD_FORGE_TOKEN", "smoke-token"),
+        ],
+    )?;
+    server.join().expect("the fake forge served the lookups");
+    assert_eq!(
+        code, 1,
+        "a non-owner approval does not satisfy the gate: {out}"
+    );
+    assert!(
+        out.contains("@lead has not approved"),
+        "the missing approval is named: {out}"
+    );
+    Ok(())
+}
+
 #[test]
 fn check_gates_from_forge_without_credentials_declines() -> Result<(), BoxError> {
     let fx = gates_forge_workspace("gates-forge-no-creds", "\"test\"")?;
