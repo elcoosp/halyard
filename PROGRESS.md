@@ -4499,6 +4499,18 @@ Status values: `not started` / `partial` / `done` / `blocked`.
 - **Tests.** 2 export unit tests, 1 policy test (hit / clean /
   no data / unreadable / nothing pending), 2 config resolve tests, 1 CLI
   e2e (hit, clean, absent).
+- **Blind review (fresh particle-1 subagent, /tmp clone, adversarial
+  repros + mutation checks), fixed in the follow-up commit.** 1 high + 1
+  medium defect caught before landing: (1) high — a prerelease target
+  (the rc channel's `1.1.0-rc.1`) always scanned clean, because the
+  semver matcher never matches a prerelease unless a comparator names
+  the same prerelease; a prerelease target now counts as affected by
+  every advisory for the package; (2) medium — an advisory with a
+  missing or empty `affected` list never matched (a malformed row read
+  as harmless); the export now refuses it. Mutation pass: 9 of 11
+  caught; the 2 survivors (an empty `affected` list matching everything,
+  the vuln-scan unmatched-selector check) were closed by a parse test
+  and a policy case.
 - **Still open, recorded.** Fetching the advisory data live
   (RUSTSEC/OSV) behind a seam; severity thresholds; transitive
   dependency scanning. The M12 gate family is otherwise complete:

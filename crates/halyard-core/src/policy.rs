@@ -1705,6 +1705,17 @@ mod tests {
         assert!(!absent.passed, "no advisory data fails closed");
         let broken = evaluate_with(std::slice::from_ref(&gate), &inputs(Some("not json")));
         assert!(!broken.passed, "an unreadable export fails closed");
+        let typo_gate = PolicyGate {
+            id: "typo".to_owned(),
+            kind: GateKind::VulnScan {
+                packages: vec!["nope-*".to_owned()],
+            },
+        };
+        let typo = evaluate_with(std::slice::from_ref(&typo_gate), &inputs(advisories));
+        assert!(
+            !typo.passed,
+            "a selector matching no workspace package fails closed: {typo:?}"
+        );
         let nothing = evaluate_with(
             std::slice::from_ref(&gate),
             &PolicyInputs {

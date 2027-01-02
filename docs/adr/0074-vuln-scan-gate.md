@@ -23,10 +23,14 @@ version fall inside an advisory's affected range?
   "package": …, "affected": [">=0.1.0, <0.2.0"], "severity": …}]}`.
   Parsed fail-closed: a wrong shape, another `schema` tag or an
   `affected` range the semver requirement grammar cannot read is an
-  error the gate reports. Matching is `semver::VersionReq` against the
-  release's `to` version; a version the matcher cannot parse counts as
-  affected by every advisory for that package (fail-closed: it is not
-  proven safe).
+  error the gate reports (an advisory with no `affected` range is
+  malformed, not harmless). Matching is `semver::VersionReq` against the
+  release's `to` version — note that a bare version in a range (`1.2.3`)
+  carries caret semantics in that grammar; write `=1.2.3` for exact. A
+  version the matcher cannot parse, or a **prerelease** target (the
+  semver matcher never matches a prerelease unless a comparator names
+  the same prerelease), counts as affected by every advisory for that
+  package (fail-closed: it is not proven safe).
 - **One more gate kind**: `kind = "vuln-scan"` with `packages` globs and
   nothing else. Every selected pending release is checked at the
   version being released. No advisory data, an unreadable document or
